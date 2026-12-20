@@ -11,11 +11,20 @@
     "block": {
       "inline": "<rect x=\"1\" y=\"1\" width=\"12\" height=\"12\" rx=\"2\" fill=\"#241a3d\" stroke=\"#8b5cf6\" stroke-width=\"1.5\"/>"
     },
+    "block-solid": {
+      "inline": "<rect x=\"1\" y=\"1\" width=\"12\" height=\"12\" rx=\"2\" fill=\"#4c1d95\" stroke=\"#8b5cf6\" stroke-width=\"1.5\"/>"
+    },
+    "beacon": {
+      "inline": "<polygon points=\"7,1 13,7 7,13 1,7\" fill=\"#f472b6\" stroke=\"#fbcfe8\" stroke-width=\"1\"/>"
+    },
     "path": {
       "inline": "<rect x=\"2\" y=\"2\" width=\"10\" height=\"10\" rx=\"2\" fill=\"#161b22\"/>"
     },
     "pip": {
       "inline": "<rect x=\"5\" y=\"5\" width=\"4\" height=\"4\" rx=\"1\" fill=\"#a78bfa\">{{children}}</rect>"
+    },
+    "pip-round": {
+      "inline": "<circle cx=\"7\" cy=\"7\" r=\"2.5\" fill=\"#c4b5fd\">{{children}}</circle>"
     },
     "star": {
       "inline": "<polygon points=\"7,0 8.8,4.8 14,5.2 10,8.6 11.2,14 7,11 2.8,14 4,8.6 0,5.2 5.2,4.8\" fill=\"#fbbf24\">{{children}}</polygon>"
@@ -29,10 +38,17 @@
     }
   },
 
-  "terrain": { "wall": "block", "floor": "path" },
+  "terrain": {
+    "wall": [
+      { "sprite": "block", "weight": 6 },
+      { "sprite": "block-solid", "weight": 2 },
+      { "sprite": "beacon", "count": 2 }
+    ],
+    "floor": "path"
+  },
 
   "collectibles": {
-    "pellet": "pip",
+    "pellet": ["pip", "pip-round"],
     "bonus": { "sprite": "star", "rate": 0.02 }
   },
 

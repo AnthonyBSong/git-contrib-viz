@@ -64,6 +64,8 @@ built entirely from inline markup — the shortest thing to copy from.
       "rate": 0.025               // fraction of active days, 0–1
     }
   },
+  // "wall", "floor", "pellet" and the bonus "sprite" each take one sprite name,
+  // or a list to mix — see "Mixing sprites" below.
 
   "figures": {
     "leader": { "sprite": "hero_right" },
@@ -78,6 +80,45 @@ built entirely from inline markup — the shortest thing to copy from.
 Omit `collectibles.bonus` and the grid never creates a bonus cell at all — that is
 how the Doggie Kit ends up with biscuits and no cherries. The rate lives in the
 theme, not in the grid, so this is one field rather than a code path.
+
+## Mixing sprites
+
+The walls do not all have to be the same thing. Anywhere the manifest names a
+sprite for a kind of cell — `terrain.wall`, `terrain.floor`, `collectibles.pellet`
+and `collectibles.bonus.sprite` — it can take a list instead, and the cells are
+shared out between the sprites in it.
+
+A zombie-town theme might want mostly grass, some bushes, a few abandoned minivans
+and exactly one wrecked car:
+
+```jsonc
+"terrain": {
+  "wall": [
+    { "sprite": "grass",   "weight": 7 },   // about 70% of what is left
+    { "sprite": "bush",    "weight": 3 },   // about 30% of what is left
+    { "sprite": "minivan", "count": 3 },    // exactly three
+    { "sprite": "wreck",   "count": 1 }     // exactly one
+  ],
+  "floor": "dirt"
+},
+"collectibles": {
+  "pellet": ["hotdog", "burger"]            // plain names: an even mix
+}
+```
+
+Each entry is a sprite name, or an object with one of:
+
+| Field | Meaning |
+| --- | --- |
+| `weight` | This sprite's share of the cells, relative to the other weights. Any positive number; defaults to `1`. |
+| `count` | Exactly this many cells, scattered at random. |
+
+Counted sprites are placed first, and the weighted ones share the cells that are
+left — so a list needs at least one entry without a `count`. If the counts ask for
+more cells than exist, the extras are left out.
+
+Which cell gets which sprite is random but repeatable: the same calendar and theme
+always draw the same picture.
 
 ## Sprites
 
@@ -217,8 +258,9 @@ sprite "snacks" (declared: snack, hero_right, hero_left)
 
 Checked: the schema version, a usable `id` and `name`, that every sprite reference
 resolves, that exactly one source is given per sprite, that `from` chains do not
-loop, that rates are fractions and sizes are positive, and that file paths stay
-inside the theme directory.
+loop, that rates are fractions and sizes are positive, that each entry in a mix has
+a `weight` or a `count` but not both, and that file paths stay inside the theme
+directory.
 
 ## A marketplace, later
 

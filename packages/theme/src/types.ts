@@ -109,16 +109,35 @@ export interface LayoutSpec {
   stepDuration?: number;
 }
 
+/**
+ * One option in a mix of sprites. Give `weight` or `count`, not both.
+ * - `weight` — this sprite's share of the cells (default 1). Grass at weight 8
+ *              and a bush at weight 2 fills about 80% / 20%.
+ * - `count`  — exactly this many cells, scattered at random. One wrecked car.
+ */
+export interface SpriteVariant {
+  sprite: string;
+  weight?: number;
+  count?: number;
+}
+
+/**
+ * What fills one kind of cell: a single sprite name, or a list to mix. List
+ * entries are sprite names (weight 1 each) or `SpriteVariant`s. Counted sprites
+ * are placed first and the weighted ones share whatever cells are left.
+ */
+export type SpriteMix = string | (string | SpriteVariant)[];
+
 /** What the leader eats. */
 export interface CollectiblesSpec {
-  /** Sprite for the common collectible on every active day (dot, biscuit). */
-  pellet: string;
+  /** The common collectible on every active day (dot, biscuit). */
+  pellet: SpriteMix;
   /**
    * Rare collectible sprinkled across active days. Omit for themes with no
    * bonus item at all — the dogs only ever eat biscuits.
    */
   bonus?: {
-    sprite: string;
+    sprite: SpriteMix;
     /** Fraction of active days promoted to a bonus, 0–1. */
     rate: number;
   };
@@ -127,9 +146,9 @@ export interface CollectiblesSpec {
 /** Sprites for the non-collectible cells. */
 export interface TerrainSpec {
   /** Inactive cell with no active neighbours — a maze wall. Omit to draw nothing. */
-  wall?: string;
+  wall?: SpriteMix;
   /** Inactive cell the leader walks through — a corridor. Omit to draw nothing. */
-  floor?: string;
+  floor?: SpriteMix;
 }
 
 /** A complete skin. This is the shape of a `theme.json`. */
@@ -211,8 +230,12 @@ export interface Theme {
   layout: Required<LayoutSpec>;
   background: Record<ColorScheme, string>;
   sprites: Record<string, ResolvedSprite>;
-  terrain: TerrainSpec;
-  collectibles: CollectiblesSpec;
+  /** Every mix is a plain list here, even when the manifest named one sprite. */
+  terrain: { wall?: SpriteVariant[]; floor?: SpriteVariant[] };
+  collectibles: {
+    pellet: SpriteVariant[];
+    bonus?: { sprite: SpriteVariant[]; rate: number };
+  };
   leader: ResolvedFigure;
   followers: ResolvedFigure[];
   defaultFormation: Formation;

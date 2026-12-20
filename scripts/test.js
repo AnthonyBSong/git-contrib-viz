@@ -359,6 +359,74 @@ test("layout is a theme's to choose", () => {
   assert.match(svg, /fill="#000000"/);
 });
 
+// ─── Sprite mixes ────────────────────────────────────────────────────────────
+
+// Four sprites told apart by fill color, so the output can be counted.
+const GRASS = "#00aa00";
+const BUSH = "#005500";
+const WRECK = "#aa0000";
+const MIXED = {
+  ...MINIMAL,
+  sprites: {
+    blob: MINIMAL.sprites.blob,
+    grass: { inline: `<rect width="14" height="14" fill="${GRASS}">{{children}}</rect>` },
+    bush: { inline: `<rect width="14" height="14" fill="${BUSH}">{{children}}</rect>` },
+    wreck: { inline: `<rect width="14" height="14" fill="${WRECK}"/>` },
+  },
+  figures: { leader: { sprite: "blob" } },
+};
+const countFill = (svg, color) => (svg.match(new RegExp(`fill="${color}"`, "g")) || []).length;
+const renderMixed = (overrides, bonusRate = 0) => {
+  const grid = buildGrid(fixture(), { bonusRate });
+  const svg = createSvg(grid, theme.loadTheme(writeTheme({ ...MIXED, ...overrides })), {});
+  return { svg, counts: summarizeGrid(grid) };
+};
+
+test("a mix places counted sprites exactly and shares the rest by weight", () => {
+  const { svg, counts } = renderMixed({
+    terrain: {
+      wall: [
+        { sprite: "grass", weight: 8 },
+        { sprite: "bush", weight: 2 },
+        { sprite: "wreck", count: 1 },
+      ],
+    },
+  });
+  const [grass, bush, wreck] = [GRASS, BUSH, WRECK].map((color) => countFill(svg, color));
+  assert.strictEqual(wreck, 1, "exactly one wreck was asked for");
+  assert.strictEqual(grass + bush + wreck, counts.wall, "every wall gets exactly one sprite");
+  assert.ok(bush > 0 && grass > bush * 2, `expected mostly grass, some bush (got ${grass} / ${bush})`);
+});
+
+test("a list of plain names is an even mix", () => {
+  const { svg, counts } = renderMixed({ collectibles: { pellet: ["grass", "bush"] } });
+  const [grass, bush] = [GRASS, BUSH].map((color) => countFill(svg, color));
+  assert.strictEqual(grass + bush, counts.pellet);
+  assert.ok(grass > counts.pellet / 4 && bush > counts.pellet / 4, `lopsided mix: ${grass} / ${bush}`);
+  // Mixed collectibles still vanish when eaten: one fade per pellet.
+  assert.strictEqual((svg.match(/attributeName="opacity" values="1;1;0;0"/g) || []).length, counts.pellet);
+});
+
+test("the bonus collectible can be a mix too", () => {
+  const { svg, counts } = renderMixed(
+    { collectibles: { pellet: "blob", bonus: { sprite: ["grass", "bush"], rate: 0.1 } } },
+    0.1
+  );
+  assert.ok(counts.bonus > 1);
+  assert.strictEqual(countFill(svg, GRASS) + countFill(svg, BUSH), counts.bonus);
+});
+
+test("more counted sprites than cells leaves the extras out", () => {
+  const { svg, counts } = renderMixed({ terrain: { wall: ["grass", { sprite: "wreck", count: 10000 }] } });
+  assert.strictEqual(countFill(svg, WRECK), counts.wall);
+  assert.strictEqual(countFill(svg, GRASS), 0);
+});
+
+test("the same calendar and theme always draw the same picture", () => {
+  const mix = { terrain: { wall: ["grass", "bush", { sprite: "wreck", count: 3 }] } };
+  assert.strictEqual(renderMixed(mix).svg, renderMixed(mix).svg);
+});
+
 // ─── Manifest validation ─────────────────────────────────────────────────────
 
 const rejects = [
@@ -373,6 +441,12 @@ const rejects = [
   ["a sprite with two sources", { ...MINIMAL, sprites: { blob: { inline: "<g/>", file: "a.svg" } } }, /exactly one of/],
   ["a circular derivation", { ...MINIMAL, sprites: { blob: { from: "other" }, other: { from: "blob" } } }, /derives from itself/],
   ["a negative cell size", { ...MINIMAL, layout: { cellSize: -1 } }, /positive number/],
+  ["a mix naming an unknown sprite", { ...MINIMAL, terrain: { wall: ["blob", "nope"] } }, /terrain\.wall\[1\] refers to unknown sprite "nope"/],
+  ["an empty mix", { ...MINIMAL, collectibles: { pellet: [] } }, /collectibles\.pellet must name at least one sprite/],
+  ["a variant with both a weight and a count", { ...MINIMAL, terrain: { wall: ["blob", { sprite: "blob", weight: 2, count: 1 }] } }, /both "weight" and "count"/],
+  ["a variant with a zero weight", { ...MINIMAL, terrain: { wall: [{ sprite: "blob", weight: 0 }] } }, /terrain\.wall\[0\]\.weight must be a positive number/],
+  ["a variant with a fractional count", { ...MINIMAL, terrain: { wall: ["blob", { sprite: "blob", count: 1.5 }] } }, /count must be a whole number/],
+  ["a mix with nothing to fill the remaining cells", { ...MINIMAL, terrain: { wall: [{ sprite: "blob", count: 1 }] } }, /without a "count"/],
 ];
 
 for (const [what, manifest, pattern] of rejects) {

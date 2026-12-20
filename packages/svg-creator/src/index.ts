@@ -11,7 +11,7 @@
  * `keyTimes` list and one duration, which is what keeps a train in lockstep.
  */
 
-import type { PathStep, TraversalGrid } from "@git-contrib-viz/grid";
+import type { CellType, PathStep, TraversalGrid } from "@git-contrib-viz/grid";
 import {
   chooseFormation,
   placeSprite,
@@ -22,6 +22,7 @@ import {
   type Formation,
   type ResolvedFigure,
   type ResolvedSprite,
+  type SpriteVariant,
   type Theme,
 } from "@git-contrib-viz/theme";
 
@@ -84,27 +85,27 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
   });
 
   // ── Grid cells ──
-  const wallCells: string[] = [];
-  const floorCells: string[] = [];
-  const itemCells: string[] = [];
+  // What each kind of cell is drawn with. A bonus falls back to the pellet when
+  // the grid holds one the theme does not define, so a grid and a theme can
+  // always be paired.
+  const mixes: Record<CellType, SpriteVariant[] | undefined> = {
+    wall: theme.terrain.wall,
+    floor: theme.terrain.floor,
+    pellet: theme.collectibles.pellet,
+    bonus: theme.collectibles.bonus?.sprite ?? theme.collectibles.pellet,
+  };
+  const drawn: Record<CellType, string[]> = { wall: [], floor: [], pellet: [], bonus: [] };
 
-  for (let c = 0; c < grid.cols; c++) {
-    for (let r = 0; r < grid.rows; r++) {
-      const cell = grid.cells[c][r];
-      const x = padding + c * step;
-      const y = padding + r * step;
+  for (const type of ["wall", "floor", "pellet", "bonus"] as const) {
+    const mix = mixes[type];
+    if (!mix) continue;
 
-      if (cell.cellType === "wall") {
-        if (theme.terrain.wall) wallCells.push(placeSprite(sprite(theme.terrain.wall), x, y));
-        continue;
-      }
-      if (cell.cellType === "floor") {
-        if (theme.terrain.floor) floorCells.push(placeSprite(sprite(theme.terrain.floor), x, y));
-        continue;
-      }
+    const cells = grid.cells.flat().filter((cell) => cell.cellType === type);
+    const names = dealSprites(mix, cells.length);
 
-      // A collectible — it disappears the moment the leader arrives.
-      const arrival = eatTime.get(`${c},${r}`);
+    cells.forEach((cell, i) => {
+      // A collectible disappears the moment the leader arrives.
+      const arrival = eatTime.get(`${cell.col},${cell.row}`);
       let eatAnim = "";
       if (arrival !== undefined) {
         const t0 = Math.max(0.0001, arrival / Math.max(1, n - 1));
@@ -114,14 +115,10 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
             dur="${totalDuration}s" repeatCount="indefinite"/>`;
       }
 
-      // Falls back to the pellet when the grid holds a bonus the theme does not
-      // define, so a grid and a theme can always be paired.
-      const name =
-        cell.cellType === "bonus" && theme.collectibles.bonus
-          ? theme.collectibles.bonus.sprite
-          : theme.collectibles.pellet;
-      itemCells.push(placeSprite(sprite(name), x, y, { children: eatAnim }));
-    }
+      const x = padding + cell.col * step;
+      const y = padding + cell.row * step;
+      drawn[type].push(placeSprite(sprite(names[i]), x, y, { children: eatAnim }));
+    });
   }
 
   // ── Figures ──
@@ -139,13 +136,13 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
   <rect width="${width}" height="${height}" fill="${bg}" rx="6"/>
 ${defs}
   <!-- Walls (inactive, no active neighbors) -->
-  ${wallCells.join("\n  ")}
+  ${drawn.wall.join("\n  ")}
 
   <!-- Floor / corridors (inactive, adjacent to active) -->
-  ${floorCells.join("\n  ")}
+  ${drawn.floor.join("\n  ")}
 
   <!-- Collectibles (disappear as the leader eats them) -->
-  ${itemCells.join("\n  ")}
+  ${[...drawn.pellet, ...drawn.bonus].join("\n  ")}
 
   <!-- Followers — trailing the leader at fixed offsets (snake chain, no growth) -->
   ${followers.join("\n")}
@@ -153,6 +150,52 @@ ${defs}
   <!-- Leader -->
   ${leader}
 </svg>`;
+}
+
+/**
+ * Picks a sprite for each of `total` cells of one kind. Counted sprites go in
+ * first, weighted ones fill the rest, and then the lot is shuffled so the counted
+ * ones land anywhere. Seeded, so the same calendar always draws the same picture.
+ */
+function dealSprites(mix: SpriteVariant[], total: number): string[] {
+  const random = seededRandom(1);
+  const names: string[] = [];
+
+  for (const variant of mix) {
+    for (let i = 0; i < (variant.count ?? 0); i++) names.push(variant.sprite);
+  }
+
+  const weighted = mix.filter((variant) => variant.count === undefined);
+  const totalWeight = weighted.reduce((sum, variant) => sum + (variant.weight ?? 1), 0);
+  while (names.length < total) {
+    let roll = random() * totalWeight;
+    let pick = weighted[0];
+    for (const variant of weighted) {
+      pick = variant;
+      roll -= variant.weight ?? 1;
+      if (roll < 0) break;
+    }
+    names.push(pick.sprite);
+  }
+
+  // Fisher–Yates shuffle.
+  for (let i = names.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [names[i], names[j]] = [names[j], names[i]];
+  }
+
+  // More counted sprites than cells: the ones that do not fit are left out.
+  return names.slice(0, total);
+}
+
+/** A tiny repeatable random number generator (mulberry32), returning 0 ≤ n < 1. */
+function seededRandom(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 interface FigureContext {

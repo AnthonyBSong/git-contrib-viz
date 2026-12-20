@@ -14,6 +14,8 @@ import type {
   FigureSpec,
   Formation,
   ResolvedFigure,
+  SpriteMix,
+  SpriteVariant,
   Theme,
   ThemeManifest,
 } from "./types";
@@ -111,10 +113,38 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     return name as string;
   };
 
+  // A mix is one sprite name or a list of variants; either way it becomes a list.
+  const resolveMix = (value: SpriteMix, field: string): SpriteVariant[] => {
+    const isList = Array.isArray(value);
+    const entries = isList ? value : [value];
+    if (entries.length === 0) fail(`${field} must name at least one sprite`);
+
+    const mix = entries.map((entry, i): SpriteVariant => {
+      const at = isList ? `${field}[${i}]` : field;
+      if (typeof entry === "string") return { sprite: requireSprite(entry, at), weight: 1 };
+      if (!entry || typeof entry !== "object") fail(`${at} must be a sprite name or { "sprite": … }`);
+
+      const sprite = requireSprite(entry.sprite, `${at}.sprite`);
+      if (entry.count === undefined) {
+        return { sprite, weight: positive(entry.weight, 1, `${at}.weight`, fail) };
+      }
+      if (entry.weight !== undefined) fail(`${at} sets both "weight" and "count" — pick one`);
+      if (!Number.isInteger(entry.count) || entry.count < 0) {
+        fail(`${at}.count must be a whole number ≥ 0 (got ${JSON.stringify(entry.count)})`);
+      }
+      return { sprite, count: entry.count };
+    });
+
+    if (mix.every((variant) => variant.count !== undefined)) {
+      fail(`${field} needs at least one sprite without a "count", to fill the remaining cells`);
+    }
+    return mix;
+  };
+
   if (!manifest.collectibles || typeof manifest.collectibles !== "object") {
     fail(`"collectibles" is required (the leader has to eat something)`);
   }
-  const pellet = requireSprite(manifest.collectibles.pellet, "collectibles.pellet");
+  const pellet = resolveMix(manifest.collectibles.pellet, "collectibles.pellet");
 
   let bonus: Theme["collectibles"]["bonus"];
   if (manifest.collectibles.bonus) {
@@ -122,12 +152,12 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 1) {
       fail(`collectibles.bonus.rate must be a fraction between 0 and 1 (got ${JSON.stringify(rate)})`);
     }
-    bonus = { sprite: requireSprite(manifest.collectibles.bonus.sprite, "collectibles.bonus.sprite"), rate };
+    bonus = { sprite: resolveMix(manifest.collectibles.bonus.sprite, "collectibles.bonus.sprite"), rate };
   }
 
   const terrain = {
-    wall: manifest.terrain?.wall === undefined ? undefined : requireSprite(manifest.terrain.wall, "terrain.wall"),
-    floor: manifest.terrain?.floor === undefined ? undefined : requireSprite(manifest.terrain.floor, "terrain.floor"),
+    wall: manifest.terrain?.wall === undefined ? undefined : resolveMix(manifest.terrain.wall, "terrain.wall"),
+    floor: manifest.terrain?.floor === undefined ? undefined : resolveMix(manifest.terrain.floor, "terrain.floor"),
   };
 
   if (!manifest.figures?.leader) fail(`"figures.leader" is required`);

@@ -46,7 +46,7 @@ what they produced before.
 Add this to a workflow in your `YOUR_USERNAME/YOUR_USERNAME` profile repository:
 
 ```yaml
-- uses: AnthonyBSong/git-contrib-viz@v1
+- uses: AnthonyBSong/git-contrib-viz@main
   with:
     github_user_name: ${{ github.repository_owner }}
     github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -71,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: AnthonyBSong/git-contrib-viz@v1
+      - uses: AnthonyBSong/git-contrib-viz@main
         with:
           github_user_name: ${{ github.repository_owner }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -180,6 +180,22 @@ The short version: name your artwork in `sprites`, say what the leader eats in
 git-viz --theme ./my-theme --contributions calendar.json
 ```
 
+Every kind of cell can be a mix rather than one sprite — mostly grass, some bushes,
+and exactly one wrecked car:
+
+```jsonc
+"terrain": {
+  "wall": [
+    { "sprite": "grass", "weight": 7 },
+    { "sprite": "bush",  "weight": 3 },
+    { "sprite": "wreck", "count": 1 }
+  ]
+}
+```
+
+The same works for the floor, the pellets and the bonus item — see
+[Mixing sprites](docs/themes.md#mixing-sprites).
+
 Artwork is loaded as untrusted input: scripts, event handlers and external
 references are stripped, ids are namespaced per sprite, and files must stay inside
 the theme directory. Large artwork is emitted once as a `<symbol>` and referenced
@@ -196,7 +212,7 @@ to your own profile repository works in the Action with no extra wiring:
 
 ```yaml
       - uses: actions/checkout@v4          # your repo, containing themes/my-theme/
-      - uses: AnthonyBSong/git-contrib-viz@v1
+      - uses: AnthonyBSong/git-contrib-viz@main
         with:
           theme: my-theme
 ```
