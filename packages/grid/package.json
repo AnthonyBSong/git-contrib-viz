@@ -1,14 +1,15 @@
 {
-  "name": "@git-pacman/grid",
+  "name": "@git-contrib-viz/grid",
   "version": "1.0.0",
-  "description": "Builds the Pac-Man dot grid and computes a traversal path through active cells",
+  "description": "Builds the collectible grid and computes a traversal path through active cells",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc"
   },
   "dependencies": {
-    "@git-pacman/github-contributions": "*"
+    "@git-contrib-viz/github-contributions": "*",
+    "@git-contrib-viz/theme": "*"
   },
   "devDependencies": {
     "typescript": "^5.0.0"
