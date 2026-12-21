@@ -26147,6 +26147,8 @@ const DIR_ANGLE = {
     left: 180,
     up: 270,
 };
+/** No drawing is longer than this. A small theme can ask for a very large one: big typed-in sprites in every cell, long lists filled into each. */
+const MAX_SVG_LENGTH = 32 * 1024 * 1024;
 function createSvg(grid, theme, options = {}) {
     const { colorScheme = "dark" } = options;
     const formation = (0, theme_1.chooseFormation)(theme, options.formation ?? undefined);
@@ -26174,6 +26176,16 @@ function createSvg(grid, theme, options = {}) {
             throw new Error(`theme "${theme.id}" has no sprite named "${name}"`);
         used.add(name);
         return found;
+    };
+    // Every piece of the drawing is counted as it is made, so one that is too large stops early.
+    let length = 0;
+    const counted = (piece) => {
+        length += Buffer.byteLength(piece); // as the file will hold it: a letter outside Latin takes two or three bytes
+        if (length > MAX_SVG_LENGTH) {
+            throw new Error(`theme "${theme.id}" makes a drawing of more than ${MAX_SVG_LENGTH / (1024 * 1024)} MB: ` +
+                `use smaller sprites, and put large typed-in ones in files`);
+        }
+        return piece;
     };
     // ── Eat-time lookup: "col,row" → step index ──
     const eatTime = new Map();
@@ -26203,7 +26215,7 @@ function createSvg(grid, theme, options = {}) {
             const arrival = eatTime.get(`${cell.col},${cell.row}`);
             let eatAnim = "";
             if (arrival !== undefined) {
-                const t0 = Math.max(0.0001, arrival / Math.max(1, n - 1));
+                const t0 = Math.min(Math.max(0.0001, arrival / Math.max(1, n - 1)), 0.9998); // below t1, or a browser drops the fade
                 const t1 = Math.min(t0 + 0.005, 0.9999);
                 eatAnim = `<animate attributeName="opacity" values="1;1;0;0"
             keyTimes="0;${t0.toFixed(4)};${t1.toFixed(4)};1"
@@ -26211,18 +26223,29 @@ function createSvg(grid, theme, options = {}) {
             }
             const x = padding + cell.col * step;
             const y = padding + cell.row * step;
-            drawn[type].push((0, theme_1.placeSprite)(sprite(names[i]), x, y, { children: eatAnim }));
+            drawn[type].push(counted((0, theme_1.placeSprite)(sprite(names[i]), x, y, { children: eatAnim })));
+        });
+    }
+    // ── Bonus effect: the steps that fall inside the window after a bonus is eaten ──
+    const effect = theme.collectibles.bonus?.effect;
+    const boosted = grid.path.map(() => false);
+    if (effect) {
+        grid.path.forEach((s, i) => {
+            if (grid.cells[s.col][s.row].cellType !== "bonus")
+                return;
+            for (let k = i; k < i + effect.duration && k < n; k++)
+                boosted[k] = true;
         });
     }
     // ── Figures ──
-    const context = { grid, theme, sprite, keyTimes, totalDuration, step, padding, cellSize };
-    const leader = renderFigure(theme.leader, context);
-    const followers = formation === "train" ? theme.followers.map((f) => renderFigure(f, context)) : [];
-    const defs = collectDefs(theme, used);
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg"${defs ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : ""}
-     viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
-  <title>${escapeText(title)}</title>
+    const context = {
+        grid, theme, sprite, keyTimes, totalDuration, step, padding, cellSize,
+        boosted, swap: effect?.swap ?? {},
+    };
+    const leader = counted(renderFigure(theme.leader, context));
+    const followers = formation === "train" ? theme.followers.map((f) => counted(renderFigure(f, context))) : [];
+    const defs = counted(collectDefs(theme, used));
+    const content = `  <title>${escapeText(title)}</title>
   <rect width="${width}" height="${height}" fill="${bg}" rx="6"/>
 ${defs}
   <!-- Walls (inactive, no active neighbors) -->
@@ -26240,6 +26263,12 @@ ${defs}
   <!-- Leader -->
   ${leader}
 </svg>`;
+    // Artwork may write its references as xlink:href, which only reads as XML when the prefix is declared.
+    const xlink = content.includes("xlink:href") ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : "";
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"${xlink}
+     viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
+${content}`;
 }
 /**
  * Picks a sprite for each of `total` cells of one kind. Counted sprites go in
@@ -26250,7 +26279,8 @@ function dealSprites(mix, total) {
     const random = seededRandom(1);
     const names = [];
     for (const variant of mix) {
-        for (let i = 0; i < (variant.count ?? 0); i++)
+        const count = Math.min(variant.count ?? 0, total);
+        for (let i = 0; i < count; i++)
             names.push(variant.sprite);
     }
     const weighted = mix.filter((variant) => variant.count === undefined);
@@ -26325,11 +26355,16 @@ function renderFigure(figure, context) {
  * A figure whose four directions resolve to one sprite — anything that rotates, or
  * ignores its heading — is drawn once. A figure with distinct poses draws each one
  * and cross-fades between them on the step clock, since swapping artwork is not
- * something a transform can express.
+ * something a transform can express. A bonus effect is just more poses: while it
+ * is active the figure shows its swapped sprite instead.
  */
 function renderPoses(figure, headings, context, spriteContext) {
-    const { keyTimes, totalDuration } = context;
-    const perStep = headings.map((d) => figure.sprites[d]);
+    const { keyTimes, totalDuration, boosted, swap } = context;
+    // Every figure changes on the same step — the one the leader eats the bonus on.
+    const perStep = headings.map((d, i) => {
+        const name = figure.sprites[d];
+        return boosted[i] ? swap[name] ?? name : name;
+    });
     const distinct = [...new Set(perStep)];
     if (distinct.length === 1) {
         return (0, theme_1.renderSprite)(context.sprite(distinct[0]), spriteContext);
@@ -26652,6 +26687,7 @@ exports.resolveTheme = resolveTheme;
 exports.chooseFormation = chooseFormation;
 const types_1 = __nccwpck_require__(6714);
 const sprite_1 = __nccwpck_require__(5594);
+const svg_asset_1 = __nccwpck_require__(5180);
 exports.DEFAULT_LAYOUT = {
     cellSize: 14,
     cellGap: 2,
@@ -26663,7 +26699,15 @@ exports.DEFAULT_BACKGROUND = {
     light: "#ffffff",
 };
 const DEFAULT_FOLLOWER_SPACING = 4;
+/** A theme's id is written into every id of its artwork, so it is kept short. */
+const LONGEST_ID = 64;
+/** More figures than this is not a train any more, and each one is drawn on every step. */
+const MOST_FOLLOWERS = 100;
+/** No size, gap, spacing or weight is larger than this. It keeps every number that is worked out from them finite. */
+const LARGEST_NUMBER = 10000;
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
+/** A colour the page background may be: `#rgb`, `#rrggbb` (with or without alpha), or a colour word. */
+const COLOUR_PATTERN = /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|[a-z]+)$/i;
 /**
  * Validates a manifest and resolves every reference in it: sprite artwork is
  * read and sanitized, derived poses are built, figures get a sprite for all four
@@ -26672,24 +26716,47 @@ const ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 function resolveTheme(manifest, options) {
     const { source } = options;
     const fail = (message) => {
-        throw new Error(`theme ${manifest?.id ? `"${manifest.id}" ` : ""}(${source}): ${message}`);
+        const id = typeof manifest?.id === "string" && manifest.id ? `"${manifest.id.slice(0, LONGEST_ID)}" ` : "";
+        throw new Error(`theme ${id}(${source}): ${message}`);
     };
     if (!manifest || typeof manifest !== "object")
         fail("manifest is not an object");
+    for (const field of ["layout", "sprites", "terrain", "collectibles", "figures"]) {
+        const value = manifest[field];
+        if (value !== undefined && (!value || typeof value !== "object" || Array.isArray(value))) {
+            fail(`"${field}" must be a table, written in { }`);
+        }
+    }
     if (manifest.schemaVersion !== 1) {
         fail(`unsupported schemaVersion ${JSON.stringify(manifest.schemaVersion)} (expected 1)`);
     }
-    if (typeof manifest.id !== "string" || !ID_PATTERN.test(manifest.id)) {
-        fail(`"id" must be a name like "doggie-kit" (got ${JSON.stringify(manifest.id)})`);
+    if (typeof manifest.id !== "string" || !ID_PATTERN.test(manifest.id) || manifest.id.length > LONGEST_ID) {
+        const got = typeof manifest.id === "string" ? JSON.stringify(manifest.id.slice(0, 80)) : typeof manifest.id;
+        fail(`"id" must be a name like "doggie-kit", at most ${LONGEST_ID} characters (got ${got})`);
     }
     if (typeof manifest.name !== "string" || manifest.name.trim() === "")
         fail(`"name" is required`);
+    // The name is printed in logs and written into the SVG's title.
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(manifest.name) || !(0, svg_asset_1.isXmlText)(manifest.name)) {
+        fail(`"name" must be one line of plain text`);
+    }
     const layout = {
         cellSize: positive(manifest.layout?.cellSize, exports.DEFAULT_LAYOUT.cellSize, "layout.cellSize", fail),
         cellGap: nonNegative(manifest.layout?.cellGap, exports.DEFAULT_LAYOUT.cellGap, "layout.cellGap", fail),
         padding: nonNegative(manifest.layout?.padding, exports.DEFAULT_LAYOUT.padding, "layout.padding", fail),
         stepDuration: positive(manifest.layout?.stepDuration, exports.DEFAULT_LAYOUT.stepDuration, "layout.stepDuration", fail),
     };
+    // The colour is written into the SVG as it is, so it has to be nothing but a colour.
+    const given = manifest.background;
+    if (given !== undefined && (!given || typeof given !== "object" || Array.isArray(given))) {
+        fail(`"background" must be like { "dark": "#0d1117", "light": "#ffffff" }`);
+    }
+    const background = { ...exports.DEFAULT_BACKGROUND, ...given };
+    for (const scheme of ["dark", "light"]) {
+        if (typeof background[scheme] !== "string" || !COLOUR_PATTERN.test(background[scheme])) {
+            fail(`background.${scheme} must be a colour like "#0d1117" or "black" (got ${JSON.stringify(background[scheme])})`);
+        }
+    }
     if (!manifest.sprites || typeof manifest.sprites !== "object" || Object.keys(manifest.sprites).length === 0) {
         fail(`"sprites" must declare at least one sprite`);
     }
@@ -26703,7 +26770,7 @@ function resolveTheme(manifest, options) {
     try {
         sprites = (0, sprite_1.resolveSprites)(manifest.sprites, {
             cellSize: layout.cellSize,
-            idPrefix: manifest.id.replace(/[^a-zA-Z0-9_-]+/g, "-"),
+            idPrefix: idPrefix(manifest.id),
             loader,
             report: options.report,
         });
@@ -26719,6 +26786,14 @@ function resolveTheme(manifest, options) {
         }
         return name;
     };
+    // A cell has no vars and no heading: it fills in only {{children}}. Said when the theme is read, on every calendar.
+    const cellSprite = (name, field) => {
+        const found = requireSprite(name, field);
+        const token = sprites[found].kind === "inline" ? sprites[found].markup.match(sprite_1.FILLED)?.[0] : undefined;
+        if (token)
+            fail(`${field}: sprite "${found}" holds ${token}, which only a figure fills in; a cell fills in only {{children}}`);
+        return found;
+    };
     // A mix is one sprite name or a list of variants; either way it becomes a list.
     const resolveMix = (value, field) => {
         const isList = Array.isArray(value);
@@ -26728,10 +26803,10 @@ function resolveTheme(manifest, options) {
         const mix = entries.map((entry, i) => {
             const at = isList ? `${field}[${i}]` : field;
             if (typeof entry === "string")
-                return { sprite: requireSprite(entry, at), weight: 1 };
+                return { sprite: cellSprite(entry, at), weight: 1 };
             if (!entry || typeof entry !== "object")
                 fail(`${at} must be a sprite name or { "sprite": … }`);
-            const sprite = requireSprite(entry.sprite, `${at}.sprite`);
+            const sprite = cellSprite(entry.sprite, `${at}.sprite`);
             if (entry.count === undefined) {
                 return { sprite, weight: positive(entry.weight, 1, `${at}.weight`, fail) };
             }
@@ -26758,6 +26833,22 @@ function resolveTheme(manifest, options) {
             fail(`collectibles.bonus.rate must be a fraction between 0 and 1 (got ${JSON.stringify(rate)})`);
         }
         bonus = { sprite: resolveMix(manifest.collectibles.bonus.sprite, "collectibles.bonus.sprite"), rate };
+        const effect = manifest.collectibles.bonus.effect;
+        if (effect) {
+            const at = "collectibles.bonus.effect";
+            if (!Number.isInteger(effect.duration) || effect.duration < 1) {
+                fail(`${at}.duration must be a whole number of steps ≥ 1 (got ${JSON.stringify(effect.duration)})`);
+            }
+            if (!effect.swap || typeof effect.swap !== "object" || Array.isArray(effect.swap) || Object.keys(effect.swap).length === 0) {
+                fail(`${at}.swap must name at least one sprite to swap, like { "ghost": "ghost_scared" }`);
+            }
+            for (const [from, to] of Object.entries(effect.swap)) {
+                requireSprite(from, `${at}.swap`);
+                requireSprite(to, `${at}.swap["${from}"]`);
+            }
+            // No prototype, for the same reason as the sprite table: these keys are sprite names.
+            bonus.effect = { duration: effect.duration, swap: Object.assign(Object.create(null), effect.swap) };
+        }
     }
     const terrain = {
         wall: manifest.terrain?.wall === undefined ? undefined : resolveMix(manifest.terrain.wall, "terrain.wall"),
@@ -26766,6 +26857,8 @@ function resolveTheme(manifest, options) {
     if (!manifest.figures?.leader)
         fail(`"figures.leader" is required`);
     const spacing = positive(manifest.figures.followerSpacing, DEFAULT_FOLLOWER_SPACING, "figures.followerSpacing", fail);
+    if (!Number.isInteger(spacing))
+        fail(`figures.followerSpacing must be a whole number of steps (got ${spacing})`);
     // The leader must walk the path in lockstep with it: collectibles disappear on the
     // step index they are eaten at, so a leader trailing its own path would eat things
     // it had not reached yet.
@@ -26773,7 +26866,33 @@ function resolveTheme(manifest, options) {
         fail(`figures.leader.offset must be 0 — only followers trail the path`);
     }
     const leader = resolveFigure(manifest.figures.leader, "figures.leader", "leader", 0, requireSprite, fail);
+    if (manifest.figures.followers !== undefined && !Array.isArray(manifest.figures.followers)) {
+        fail(`"figures.followers" must be a list of figures`);
+    }
+    if ((manifest.figures.followers ?? []).length > MOST_FOLLOWERS) {
+        fail(`"figures.followers" may hold at most ${MOST_FOLLOWERS} figures (this one has ${manifest.figures.followers.length})`);
+    }
     const followers = (manifest.figures.followers ?? []).map((spec, i) => resolveFigure(spec, `figures.followers[${i}]`, `follower-${i + 1}`, spacing * (i + 1), requireSprite, fail));
+    // What a figure's sprites ask to have filled in is checked here as well, so that a theme does not draw in
+    // one formation and fail in the other, or before a bonus is eaten and not after.
+    const own = (table, key) => !!table && Object.prototype.hasOwnProperty.call(table, key);
+    [leader, ...followers].forEach((figure, i) => {
+        const field = i === 0 ? "figures.leader" : `figures.followers[${i - 1}]`;
+        const names = new Set(Object.values(figure.sprites));
+        for (const name of [...names])
+            if (bonus?.effect && own(bonus.effect.swap, name))
+                names.add(bonus.effect.swap[name]);
+        for (const name of names) {
+            const sprite = sprites[name];
+            if (sprite.kind !== "inline")
+                continue;
+            for (const [, key] of sprite.markup.matchAll(/\{\{\s*([a-zA-Z_]\w*)\s*\}\}/g)) {
+                if (sprite_1.RESERVED.includes(key) || own(figure.vars, key) || own(sprite.series, key))
+                    continue;
+                fail(`${field}: sprite "${name}" references {{${key}}}, which the theme does not define (add it to the figure's "vars" or the sprite's "series")`);
+            }
+        }
+    });
     const defaultFormation = manifest.defaultFormation ?? (followers.length > 0 ? "train" : "single");
     if (defaultFormation !== "single" && defaultFormation !== "train") {
         fail(`"defaultFormation" must be "single" or "train" (got ${JSON.stringify(defaultFormation)})`);
@@ -26786,7 +26905,7 @@ function resolveTheme(manifest, options) {
         homepage: manifest.homepage,
         source,
         layout,
-        background: { ...exports.DEFAULT_BACKGROUND, ...manifest.background },
+        background: { dark: background.dark, light: background.light },
         sprites,
         terrain,
         collectibles: { pellet, bonus },
@@ -26794,6 +26913,15 @@ function resolveTheme(manifest, options) {
         followers,
         defaultFormation,
     };
+}
+/**
+ * What a theme's id looks like in front of the ids in its artwork. It has to
+ * start with a letter: "#8bit-sprite-hero" is not a selector a browser reads,
+ * and every style rule of a sprite is written under one like it.
+ */
+function idPrefix(id) {
+    const plain = id.replace(/[^a-zA-Z0-9_-]+/g, "-");
+    return /^[a-zA-Z]/.test(plain) ? plain : `theme-${plain}`;
 }
 function resolveFigure(spec, field, fallbackId, defaultOffset, requireSprite, fail) {
     if (!spec || typeof spec !== "object")
@@ -26807,11 +26935,21 @@ function resolveFigure(spec, field, fallbackId, defaultOffset, requireSprite, fa
         if (name === undefined) {
             fail(`${field} has no sprite for direction "${direction}" (add it to "sprites", or set "sprite")`);
         }
-        sprites[direction] = requireSprite(name, `${field}.sprites.${direction}`);
+        sprites[direction] = requireSprite(name, spec.sprites?.[direction] === undefined ? `${field}.sprite` : `${field}.sprites.${direction}`);
     }
     const offset = spec.offset ?? defaultOffset;
     if (!Number.isInteger(offset) || offset < 0) {
         fail(`${field}.offset must be a whole number of steps ≥ 0 (got ${JSON.stringify(spec.offset)})`);
+    }
+    if (spec.vars !== undefined && (!spec.vars || typeof spec.vars !== "object" || Array.isArray(spec.vars))) {
+        fail(`${field}.vars must be a table like { "color": "#ff0000" }`);
+    }
+    for (const [key, value] of Object.entries(spec.vars ?? {})) {
+        if (sprite_1.RESERVED.includes(key))
+            fail(`${field}.vars.${key}: the renderer fills in {{${key}}} itself, so a var cannot be called that`);
+        const problem = (0, sprite_1.valueProblem)(value);
+        if (problem)
+            fail(`${field}.vars.${key} ${problem}`);
     }
     return {
         id: spec.id ?? fallbackId,
@@ -26824,16 +26962,16 @@ function resolveFigure(spec, field, fallbackId, defaultOffset, requireSprite, fa
 function positive(value, fallback, field, fail) {
     if (value === undefined)
         return fallback;
-    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-        fail(`${field} must be a positive number (got ${JSON.stringify(value)})`);
+    if (typeof value !== "number" || !(value > 0 && value <= LARGEST_NUMBER)) {
+        fail(`${field} must be a positive number, at most ${LARGEST_NUMBER} (got ${JSON.stringify(value)})`);
     }
     return value;
 }
 function nonNegative(value, fallback, field, fail) {
     if (value === undefined)
         return fallback;
-    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-        fail(`${field} must be a number ≥ 0 (got ${JSON.stringify(value)})`);
+    if (typeof value !== "number" || !(value >= 0 && value <= LARGEST_NUMBER)) {
+        fail(`${field} must be a number from 0 to ${LARGEST_NUMBER} (got ${JSON.stringify(value)})`);
     }
     return value;
 }
@@ -26886,6 +27024,8 @@ exports.MANIFEST_FILENAME = "theme.json";
 const MAX_SPRITE_BYTES = 4 * 1024 * 1024;
 /** Total artwork size that earns a warning — a README has to serve this. */
 const SPRITE_BUDGET_WARN_BYTES = 512 * 1024;
+/** Total artwork size that is refused. A file named by two sprites is read, cleaned and written twice, and counts twice. */
+const MAX_THEME_BYTES = 8 * 1024 * 1024;
 const BUILTINS = {
     [pacman_1.pacmanTheme.id]: { manifest: pacman_1.pacmanTheme },
     [dogs_1.dogsTheme.id]: { manifest: dogs_1.dogsTheme, assetDir: "doggie-kit" },
@@ -26906,8 +27046,9 @@ function builtinThemeIds() {
  * Every theme available to `loadTheme`: the ones installed on the search path
  * first, since those shadow a built-in of the same id, then the built-ins.
  *
- * A directory is only reported if its manifest parses and declares an id, so a
- * half-written theme shows up as a warning rather than as a listing entry.
+ * An installed theme is listed under its folder's name, which is what
+ * `loadTheme` finds it by. A folder whose manifest cannot be read is left out
+ * with a warning, and one whose manifest says another id is listed with one.
  */
 function discoverThemes(options = {}) {
     const cwd = options.cwd ?? process.cwd();
@@ -26928,14 +27069,18 @@ function discoverThemes(options = {}) {
             if (!isThemeDirectory(dir))
                 continue;
             try {
-                const manifest = JSON.parse(fs_1.default.readFileSync(path_1.default.join(dir, exports.MANIFEST_FILENAME), "utf8"));
-                if (typeof manifest.id !== "string" || manifest.id === "" || seen.has(manifest.id))
+                const manifest = readManifest(dir);
+                const id = entry.name;
+                if (seen.has(id))
                     continue;
-                seen.add(manifest.id);
+                if (manifest.id !== id) {
+                    options.report?.warnings.push(`${dir}: its theme.json gives another id, but a theme is found by its folder's name, "${id}"`);
+                }
+                seen.add(id);
                 found.push({
-                    id: manifest.id,
-                    name: typeof manifest.name === "string" ? manifest.name : manifest.id,
-                    description: manifest.description,
+                    id,
+                    name: typeof manifest.name === "string" ? manifest.name : id,
+                    description: typeof manifest.description === "string" ? manifest.description : undefined,
                     source: dir,
                 });
             }
@@ -26971,7 +27116,7 @@ function loadTheme(spec, options = {}) {
         if (isThemeDirectory(dir))
             return loadThemeFromDirectory(dir, options.report);
     }
-    const builtin = BUILTINS[trimmed];
+    const builtin = Object.prototype.hasOwnProperty.call(BUILTINS, trimmed) ? BUILTINS[trimmed] : undefined;
     if (!builtin) {
         throw new Error(`unknown theme "${trimmed}". Built-in themes: ${builtinThemeIds().join(", ")}. ` +
             `Pass a directory containing a ${exports.MANIFEST_FILENAME} to use your own.`);
@@ -26997,12 +27142,25 @@ function isThemeDirectory(dir) {
         return false;
     }
 }
+/**
+ * The real location of a file in a theme folder, with every link followed.
+ * Throws when a link leads out of the folder: a theme is data from a stranger,
+ * and a link is how it would point the renderer at somebody's private files.
+ */
+function realPathInside(dir, file, what) {
+    const root = fs_1.default.realpathSync(dir);
+    const real = fs_1.default.realpathSync(file);
+    if (!real.startsWith(root + path_1.default.sep)) {
+        throw new Error(`${what} is a link that leads out of the theme directory`);
+    }
+    return real;
+}
 /** Loads a theme from a directory containing `theme.json` and its artwork. */
 function loadThemeFromDirectory(dir, report) {
     const manifestPath = path_1.default.join(dir, exports.MANIFEST_FILENAME);
     let manifest;
     try {
-        manifest = JSON.parse(fs_1.default.readFileSync(manifestPath, "utf8"));
+        manifest = readManifest(dir);
     }
     catch (err) {
         throw new Error(`could not read ${manifestPath}: ${err instanceof Error ? err.message : String(err)}`);
@@ -27012,6 +27170,16 @@ function loadThemeFromDirectory(dir, report) {
         loader: createDirectoryLoader(dir, report),
         report,
     });
+}
+/** Reads a theme folder's theme.json. A byte-order mark in front of it, which some editors write, is skipped. */
+function readManifest(dir) {
+    const file = realPathInside(dir, path_1.default.join(dir, exports.MANIFEST_FILENAME), exports.MANIFEST_FILENAME);
+    if (fs_1.default.statSync(file).size > MAX_THEME_BYTES)
+        throw new Error(`it is over ${formatBytes(MAX_THEME_BYTES)}`);
+    const manifest = JSON.parse(fs_1.default.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest))
+        throw new Error("it must hold a table, written in { }");
+    return manifest;
 }
 function loadBuiltinTheme(builtin, report) {
     const options = { source: "built-in", report };
@@ -27056,15 +27224,21 @@ function createDirectoryLoader(dir, report) {
             }
             if (!stat.isFile())
                 throw new Error(`sprite file "${relativePath}" is not a file`);
+            const real = realPathInside(root, resolved, `sprite file "${relativePath}"`);
             if (stat.size > MAX_SPRITE_BYTES) {
                 throw new Error(`sprite file "${relativePath}" is ${formatBytes(stat.size)}, over the ` +
                     `${formatBytes(MAX_SPRITE_BYTES)} limit`);
             }
+            // Said once, when the total first goes over.
+            const before = totalBytes;
             totalBytes += stat.size;
-            if (totalBytes > SPRITE_BUDGET_WARN_BYTES) {
-                report?.warnings.push(`theme artwork totals ${formatBytes(totalBytes)}; the generated SVG will be large`);
+            if (totalBytes > MAX_THEME_BYTES) {
+                throw new Error(`the theme's sprite files come to more than ${formatBytes(MAX_THEME_BYTES)} in all`);
             }
-            return fs_1.default.readFileSync(resolved, "utf8");
+            if (before <= SPRITE_BUDGET_WARN_BYTES && totalBytes > SPRITE_BUDGET_WARN_BYTES) {
+                report?.warnings.push(`theme artwork is over ${formatBytes(SPRITE_BUDGET_WARN_BYTES)}; the generated SVG will be large`);
+            }
+            return fs_1.default.readFileSync(real, "utf8");
         },
     };
 }
@@ -27120,6 +27294,8 @@ function formatBytes(bytes) {
  * animation.
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.RESERVED = exports.FILLED = void 0;
+exports.valueProblem = valueProblem;
 exports.resolveSprites = resolveSprites;
 exports.renderSprite = renderSprite;
 exports.placeSprite = placeSprite;
@@ -27127,6 +27303,43 @@ const svg_asset_1 = __nccwpck_require__(5180);
 /** Marks where injected markup goes inside a sprite, e.g. an eat animation. */
 const CHILDREN_TOKEN = "{{children}}";
 const PLACEHOLDER = /\{\{\s*([a-zA-Z_][\w]*)\s*\}\}/g;
+/** A placeholder filled with a value, not with the renderer's own markup. */
+exports.FILLED = /\{\{\s*(?!children\s*\}\})[a-zA-Z_]\w*\s*\}\}/;
+/** The names the renderer fills in itself. A theme's vars and series cannot use them. */
+exports.RESERVED = ["children", "keyTimes", "dur"];
+/**
+ * What a value filled into a placeholder may hold. It is pasted into artwork
+ * that has already been cleaned, so it gets no characters that could turn into
+ * markup, an address or a CSS function there. Colours, numbers, lists of
+ * numbers and words in any alphabet need none of those.
+ */
+const PLAIN_VALUE = /^[\p{L}\p{M}\p{N} #.,;%+_-]*$/u;
+const LONGEST_VALUE = 200;
+const PLAIN_VALUE_HELP = `may only hold letters, digits, spaces and # . , ; % + - _, ${LONGEST_VALUE} characters at most`;
+/** How many {{placeholders}} one sprite may hold. Each can stand for a list with a value for every step of the path. */
+const MOST_PLACEHOLDERS = 200;
+/** All of a theme's cleaned artwork together. Each sprite's own is capped where it is cleaned. */
+const MAX_ARTWORK = 16 * 1024 * 1024;
+const DIRECTIONS = ["right", "left", "up", "down"];
+/** The compiler refuses more than this many too. It keeps a chain of "from" short. */
+const MOST_SPRITES = 500;
+/** A sprite's name is written into every id of its drawing, so it is kept short. The compiler has the same limit. */
+const LONGEST_NAME = 64;
+/** Typed-in markup is pasted into every cell that shows it. A bigger drawing belongs in a file, which is written once. */
+const MAX_INLINE_BYTES = 64 * 1024;
+/** Room for a chain of eight "from" steps that each flip and resize, or more that do less. */
+const LONGEST_TRANSFORM = 500;
+/** How many of one sprite's warnings are passed on: this many of a kind, this many in all, each this long. */
+const MOST_WARNINGS_OF_A_KIND = 3;
+const MOST_WARNINGS = 20;
+const LONGEST_WARNING = 300;
+/** Why a value from theme.json may not be filled into a placeholder, or undefined when it may. */
+function valueProblem(value) {
+    const written = typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+    if (written && String(value).length <= LONGEST_VALUE && PLAIN_VALUE.test(String(value)))
+        return undefined;
+    return `${PLAIN_VALUE_HELP} (got ${truncate(JSON.stringify(value) ?? String(value))})`;
+}
 /**
  * Resolves the whole sprite library at once, following `from` derivations.
  *
@@ -27134,8 +27347,10 @@ const PLACEHOLDER = /\{\{\s*([a-zA-Z_][\w]*)\s*\}\}/g;
  * mirroring a sprite to face the other way is free.
  */
 function resolveSprites(specs, options) {
-    const resolved = {};
+    // No prototype, so a sprite named "constructor" or "toString" is looked up like any other.
+    const resolved = Object.create(null);
     const inProgress = new Set();
+    let artwork = 0; // how much cleaned artwork the theme holds so far
     const resolveOne = (name) => {
         const done = resolved[name];
         if (done)
@@ -27143,14 +27358,27 @@ function resolveSprites(specs, options) {
         if (inProgress.has(name)) {
             throw new Error(`sprite "${name}" derives from itself (circular "from" chain)`);
         }
-        const spec = specs[name];
-        if (!spec)
+        if (!Object.prototype.hasOwnProperty.call(specs, name))
             throw new Error(`unknown sprite: "${name}"`);
+        const spec = specs[name];
+        if (!spec || typeof spec !== "object")
+            throw new Error(`sprite "${name}" must be a table with "file", "inline" or "from"`);
+        if (spec.from !== undefined && typeof spec.from !== "string")
+            throw new Error(`sprite "${name}": "from" must name a sprite`);
+        if (spec.scale !== undefined && !(typeof spec.scale === "number" && spec.scale > 0 && spec.scale <= 100)) {
+            throw new Error(`sprite "${name}": "scale" must be a number above 0, at most 100 (got ${truncate(JSON.stringify(spec.scale))})`);
+        }
         inProgress.add(name);
         try {
             const sprite = spec.from
                 ? derive(name, spec, resolveOne(spec.from), options)
                 : fromSource(name, spec, options);
+            // A derived sprite shares its base's artwork, so only artwork read from a source counts.
+            if (!spec.from)
+                artwork += (sprite.symbolDefs ?? sprite.markup).length;
+            if (artwork > MAX_ARTWORK) {
+                throw new Error(`the theme's artwork comes to more than ${MAX_ARTWORK / (1024 * 1024)} MB once it is cleaned`);
+            }
             resolved[name] = sprite;
             return sprite;
         }
@@ -27158,6 +27386,21 @@ function resolveSprites(specs, options) {
             inProgress.delete(name);
         }
     };
+    if (Object.keys(specs).length > MOST_SPRITES) {
+        throw new Error(`a theme may declare at most ${MOST_SPRITES} sprites (this one has ${Object.keys(specs).length})`);
+    }
+    // Names are cut down to make ids, and two that come out the same would share one drawing.
+    const named = new Map();
+    for (const name of Object.keys(specs)) {
+        if (name.length > LONGEST_NAME) {
+            throw new Error(`sprite name "${name.slice(0, 20)}…" is ${name.length} characters long: the most is ${LONGEST_NAME}`);
+        }
+        const twin = named.get(slug(name));
+        if (twin !== undefined) {
+            throw new Error(`sprites "${twin}" and "${name}" are too alike: both get the id "${slug(name)}". Rename one`);
+        }
+        named.set(slug(name), name);
+    }
     for (const name of Object.keys(specs))
         resolveOne(name);
     return resolved;
@@ -27170,17 +27413,79 @@ function fromSource(name, spec, options) {
         throw new Error(`sprite "${name}" must set exactly one of "file", "inline" or "from"`);
     }
     const scale = spec.scale ?? 1;
-    if (!(scale > 0))
-        throw new Error(`sprite "${name}" has a non-positive scale: ${spec.scale}`);
+    checkSeries(name, spec.series);
+    if (spec.inline !== undefined && typeof spec.inline !== "string") {
+        throw new Error(`sprite "${name}": "inline" must be SVG markup in quotes`);
+    }
+    if (spec.viewBox !== undefined && typeof spec.viewBox !== "string") {
+        throw new Error(`sprite "${name}": "viewBox" must be four numbers in quotes, like "0 0 14 14"`);
+    }
     const symbolId = `${idPrefix}-sprite-${slug(name)}`;
     const raw = spec.file !== undefined ? loader.readFile(spec.file) : spec.inline;
-    const parsed = (0, svg_asset_1.parseSvgDocument)(raw, report);
-    const viewBox = spec.viewBox ?? parsed.viewBox;
+    // A file that is not a drawing is not pasted in as text: it may be something private.
+    if (spec.file !== undefined && !/<svg\b/i.test(raw)) {
+        throw new Error(`sprite file "${spec.file}" is not an SVG drawing: no <svg> element was found in it (it has to be saved as UTF-8 text)`);
+    }
+    // What the cleaner reports is passed on under the sprite's name.
+    const own = { warnings: [] };
+    const parsed = (0, svg_asset_1.parseSvgDocument)(raw, own);
+    const viewBox = spec.viewBox === undefined ? parsed.viewBox : (0, svg_asset_1.readViewBox)(spec.viewBox);
+    if (spec.viewBox !== undefined && viewBox === undefined) {
+        throw new Error(`sprite "${name}" has a viewBox that is not four numbers with a width and height above 0: ${JSON.stringify(spec.viewBox)}`);
+    }
     // A viewBox means the artwork has its own coordinate system and must be fitted
     // into the cell. Files always take the symbol path: they are arbitrarily large
     // and typically drawn in many cells, so inlining them would blow up the output.
     const needsSymbol = spec.file !== undefined || viewBox !== undefined;
-    const inner = (0, svg_asset_1.sanitizeSvgMarkup)(parsed.inner, symbolId, needsSymbol ? `#${symbolId}` : undefined, report);
+    const scope = needsSymbol ? `#${symbolId}` : undefined;
+    const clean = (markup, report) => {
+        try {
+            return (0, svg_asset_1.sanitizeSvgMarkup)(markup, symbolId, scope, report);
+        }
+        catch (error) {
+            // A RangeError is the engine giving up on one enormous tag or rule.
+            const why = error instanceof RangeError ? "one of its tags or style rules is too long to read" : error.message;
+            throw new Error(`sprite "${name}": ${why}`);
+        }
+    };
+    // What the file's own <svg> tag sets for the whole drawing (fill="none", a class, an id its style rules go
+    // through) is kept by reading that tag as a group around the drawing. A tag that sets nothing gets no group.
+    const tag = `<g${parsed.rootAttributes ?? ""}`;
+    const fromTag = { warnings: [] };
+    const setsNothing = /^<g[ \t\n\r]*\/>$/.test(clean(`${tag}/>`, fromTag));
+    if (setsNothing)
+        own.warnings.push(...fromTag.warnings); // what was taken off the tag is still said
+    const inner = clean(setsNothing ? parsed.inner : `${tag}>${parsed.inner}</g>`, own);
+    // A symbol is one drawing shared by every cell, so nothing can be filled into it.
+    const unfilled = needsSymbol ? inner.match(PLACEHOLDER)?.[0] : undefined;
+    if (unfilled) {
+        own.warnings.push(`${unfilled} is left as it is: placeholders are only filled in "inline" markup that has no viewBox`);
+    }
+    if (spec.file !== undefined && viewBox === undefined) {
+        own.warnings.push(`the file has no viewBox and no width and height to go by, so it is read as ${cellSize} by ${cellSize} units: add a viewBox`);
+    }
+    // Typed-in markup is pasted once for each figure, ids and all, and a url(#id) finds the first of them.
+    if (!needsSymbol && exports.FILLED.test(inner) && /[ \t\n\r]id="/.test(inner)) {
+        own.warnings.push("every figure drawn with this sprite shares its ids, so a gradient, clip path or filter reached by url(#…) shows the first figure's values: put the {{placeholder}} on the shape itself");
+    }
+    // The DOCTYPE is cut out, so a reference to something it declared is left as text.
+    if (/<!ENTITY/i.test(raw) && /&amp;[A-Za-z_][\w.-]*;/.test(inner)) {
+        own.warnings.push("the drawing uses entities its DOCTYPE declares, which are not filled in: export without them");
+    }
+    reportWarnings(name, own.warnings, report);
+    if (!needsSymbol && inner.length > MAX_INLINE_BYTES) {
+        throw new Error(`sprite "${name}": typed-in markup is written into every cell that shows it, so the most is ${MAX_INLINE_BYTES / 1024} KB ` +
+            `once its ids are renamed (this comes to ${Math.ceil(inner.length / 1024)} KB): put a bigger drawing in a file`);
+    }
+    // What goes in there is markup, which cannot sit inside a tag.
+    if (/<[^<>]*\{\{\s*children\s*\}\}/.test(inner)) {
+        throw new Error(`sprite "${name}": {{children}} has to stand between tags, not inside one`);
+    }
+    // Counted here, where the theme is read, so that a theme is refused on every calendar or on none.
+    const placeholders = needsSymbol ? 0 : inner.match(PLACEHOLDER)?.length ?? 0;
+    if (placeholders > MOST_PLACEHOLDERS) {
+        throw new Error(`sprite "${name}" has ${placeholders} {{placeholders}}: the most is ${MOST_PLACEHOLDERS}`);
+    }
     if (!needsSymbol) {
         return {
             name,
@@ -27218,8 +27523,7 @@ function derive(name, spec, base, options) {
     }
     const { cellSize } = options;
     const scale = spec.scale ?? 1;
-    if (!(scale > 0))
-        throw new Error(`sprite "${name}" has a non-positive scale: ${spec.scale}`);
+    checkSeries(name, spec.series);
     const parts = [];
     // Mirror about the cell's centre so the artwork stays inside its cell.
     if (spec.flipX || spec.flipY) {
@@ -27234,15 +27538,51 @@ function derive(name, spec, base, options) {
         if (own)
             parts.push(own);
     }
+    // Every step of a chain adds to the transform, which is written out with each cell the sprite is drawn in.
+    const transform = parts.join(" ");
+    if (transform.length > LONGEST_TRANSFORM) {
+        throw new Error(`sprite "${name}" is derived through too many steps: derive it from the first sprite of the chain`);
+    }
     return {
         name,
         kind: base.kind,
         markup: base.markup,
         symbolId: base.symbolId,
         symbolDefs: base.symbolDefs,
-        transform: parts.length > 0 ? parts.join(" ") : undefined,
+        transform: transform || undefined,
         series: spec.series ?? base.series,
     };
+}
+/** Passes a sprite's warnings on under its name: a few of each kind, and a count of the rest. */
+function reportWarnings(name, warnings, report) {
+    const ofKind = new Map();
+    let shown = 0;
+    for (const warning of warnings) {
+        const kind = warning.split(":")[0]; // "removed a link: https://…" is one kind, whatever the address
+        ofKind.set(kind, (ofKind.get(kind) ?? 0) + 1);
+        if (ofKind.get(kind) > MOST_WARNINGS_OF_A_KIND || shown === MOST_WARNINGS)
+            continue;
+        report?.warnings.push(`sprite "${name}": ${warning.length > LONGEST_WARNING ? `${warning.slice(0, LONGEST_WARNING)}…` : warning}`);
+        shown++;
+    }
+    if (warnings.length > shown)
+        report?.warnings.push(`sprite "${name}": and ${warnings.length - shown} more warnings`);
+}
+/** Refuses a series that could not be filled into a placeholder, where theme.json is read. */
+function checkSeries(name, series) {
+    for (const [key, table] of Object.entries(series ?? {})) {
+        if (exports.RESERVED.includes(key))
+            throw new Error(`sprite "${name}": series "${key}": the renderer fills in {{${key}}} itself, so a series cannot be called that`);
+        // A direction left out would leave a gap in the list of steps, and a browser drops an animation with one.
+        if (!table || typeof table !== "object" || DIRECTIONS.some((direction) => table[direction] === undefined)) {
+            throw new Error(`sprite "${name}": series "${key}" must give a value for each direction: right, left, up and down`);
+        }
+        for (const [direction, value] of Object.entries(table)) {
+            const problem = valueProblem(value);
+            if (problem)
+                throw new Error(`sprite "${name}": series "${key}" for "${direction}" ${problem}`);
+        }
+    }
 }
 /** Centres a `<use>` box of `scale × cellSize` inside the cell. */
 function useElement(symbolId, scale, cellSize) {
@@ -27263,49 +27603,50 @@ function scaleTransform(scale, cellSize) {
  * `translate`, figures with an animated transform.
  */
 function renderSprite(sprite, context = {}) {
-    const values = { ...context.vars };
-    for (const [key, table] of Object.entries(sprite.series)) {
-        if (context.series)
-            values[key] = context.series(table);
-    }
-    let markup = substitute(sprite, values);
-    markup = injectChildren(markup, context.children ?? "");
+    const children = context.children ?? "";
+    let points = 0; // how many {{children}} points the markup has
+    // One pass: what is filled in is never read again, so no value can make a placeholder, or a {{children}} point, of its own.
+    let markup = sprite.markup.replace(PLACEHOLDER, (all, key) => {
+        if (key !== "children")
+            return valueFor(sprite, key, context);
+        points++;
+        return children;
+    });
+    // A sprite that declares no point is wrapped in a group, so the injected animation still applies to the whole drawing.
+    if (points === 0 && children)
+        markup = `<g>${children}${markup}</g>`;
     if (sprite.transform)
         markup = `<g transform="${sprite.transform}">${markup}</g>`;
     return markup;
 }
 /** Positions a sprite instance at an absolute point in the output. */
 function placeSprite(sprite, x, y, context = {}) {
-    const inner = renderSprite(sprite, context);
-    if (x === 0 && y === 0)
-        return inner;
-    return `<g transform="translate(${round(x)},${round(y)})">${inner}</g>`;
+    // Always in a group of its own: an animation at the top of a sprite changes the element it sits in, and that must be this one.
+    return `<g transform="translate(${round(x)},${round(y)})">${renderSprite(sprite, context)}</g>`;
 }
-function substitute(sprite, values) {
-    return sprite.markup.replace(PLACEHOLDER, (all, key) => {
-        if (key === "children")
-            return all;
-        const value = values[key];
-        if (value === undefined) {
-            throw new Error(`sprite "${sprite.name}" references {{${key}}}, which the theme does not define ` +
-                `(add it to the figure's "vars" or the sprite's "series")`);
-        }
-        return value;
-    });
-}
-/**
- * Places injected markup at the sprite's declared `{{children}}` point. Sprites
- * that declare none are wrapped in a group, so the injected animation still
- * applies to the whole drawing.
- */
-function injectChildren(markup, children) {
-    if (markup.includes(CHILDREN_TOKEN)) {
-        return markup.split(CHILDREN_TOKEN).join(children);
+/** What a `{{key}}` in a sprite's markup is filled with. */
+function valueFor(sprite, key, context) {
+    const own = (table) => table && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+    // A series is worked out only when the markup asks for it. It wins over a var of the same name.
+    const table = own(sprite.series);
+    const found = table && context.series ? context.series(table) : own(context.vars);
+    if (found === undefined) {
+        throw new Error(`sprite "${sprite.name}" references {{${key}}}, which the theme does not define ` +
+            `(add it to the figure's "vars" or the sprite's "series")`);
     }
-    return children ? `<g>${children}${markup}</g>` : markup;
+    // Checked when the theme was read as well. This is the last stop before the value is pasted in.
+    // A list of steps is longer than one value may be, so only the characters are checked here.
+    const value = String(found);
+    if (!PLAIN_VALUE.test(value)) {
+        throw new Error(`sprite "${sprite.name}": the value for {{${key}}} ${PLAIN_VALUE_HELP} (got ${truncate(JSON.stringify(value))})`);
+    }
+    return value;
 }
 function slug(name) {
     return name.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "sprite";
+}
+function truncate(text) {
+    return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 }
 function round(value) {
     return Math.round(value * 1000) / 1000;
@@ -27324,26 +27665,123 @@ function round(value) {
  *
  * Theme artwork is untrusted: once themes can be installed from a marketplace,
  * an `.svg` is arbitrary markup running inside whatever page embeds the result.
- * Everything here is about making that harmless while changing the drawing as
- * little as possible:
  *
- *  - active content is removed (`<script>`, `<foreignObject>`, `on*` handlers);
+ * Characters XML does not allow, comments, processing instructions and the
+ * DOCTYPE are cut out first. After that the cleaner reads the text into tags
+ * and the text between them, keeps the parts it knows to be harmless, and
+ * writes those back out itself. Nothing is taken out of a piece of text after
+ * it was checked: what is checked is what is written, and what is written reads
+ * the same to an XML parser and to an HTML one. Whatever the cleaner did not
+ * understand is never copied through:
+ *
+ *  - only drawing elements are kept (`ALLOWED_ELEMENTS`). Anything else goes,
+ *    with everything inside it: `<script>`, `<foreignObject>`, HTML, elements
+ *    from other namespaces;
+ *  - event handlers (`on*`), namespace declarations and attributes from other
+ *    namespaces go;
  *  - references may only point inside this document, so artwork cannot phone
  *    home or leak a referrer when the animation renders;
- *  - every `id` is prefixed, so two sprites that both define `#gradient1` do not
- *    quietly steal each other's paint;
+ *  - CSS, in a `<style>` block or in an attribute, may only call known
+ *    functions, and may not use escapes or an at-rule that fetches;
+ *  - every `id` is prefixed, and so is every reference to one, so two sprites
+ *    that both define `#gradient1` do not quietly steal each other's paint, and
+ *    no sprite can point at anything outside itself;
  *  - `<style>` rules are scoped to the sprite that declared them, so one theme's
  *    `path { fill: red }` cannot repaint the rest of the chart;
  *  - tags are balanced, so a hand-edited file cannot break the document around it.
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.parseSvgDocument = parseSvgDocument;
+exports.readViewBox = readViewBox;
 exports.attrValue = attrValue;
+exports.isXmlText = isXmlText;
 exports.sanitizeSvgMarkup = sanitizeSvgMarkup;
-/** Removed elements, with everything they contain. */
-const FORBIDDEN_ELEMENTS = ["script", "foreignObject", "iframe", "object", "embed", "audio", "video"];
-/** URI schemes an attribute may point at, besides same-document `#fragment`. */
+/** The elements a drawing is made of. Anything not listed is removed, with what it contains. */
+const ALLOWED_ELEMENTS = new Set([
+    "g", "defs", "symbol", "use", "switch", "a",
+    "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "image",
+    "text", "tspan", "textPath",
+    "linearGradient", "radialGradient", "stop", "pattern", "clipPath", "mask", "marker",
+    "filter", "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix",
+    "feDiffuseLighting", "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood",
+    "feFuncA", "feFuncB", "feFuncG", "feFuncR", "feGaussianBlur", "feImage", "feMerge", "feMergeNode",
+    "feMorphology", "feOffset", "fePointLight", "feSpecularLighting", "feSpotLight", "feTile", "feTurbulence",
+    "animate", "animateTransform", "animateMotion", "mpath", "set",
+    "style",
+]);
+/** Removed without a warning: they describe a drawing and are never part of it. */
+const DESCRIPTIVE = new Set(["title", "desc", "metadata"]);
+const ANIMATIONS = new Set(["animate", "animateTransform", "animateMotion", "set"]);
+/**
+ * The functions CSS may call. A browser reads `fill`, `transform`, `style` and
+ * most other attributes as CSS, so this covers attribute values too. Functions
+ * that can take an address (`image-set`, `src`, `attr`…) are left out on purpose.
+ */
+const ALLOWED_FUNCTIONS = new Set([
+    "url", "var", "env", "calc", "min", "max", "clamp", "abs", "sign", "round", "mod", "rem",
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+    "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "light-dark",
+    "translate", "translatex", "translatey", "translatez", "translate3d",
+    "scale", "scalex", "scaley", "scalez", "scale3d",
+    "rotate", "rotatex", "rotatey", "rotatez", "rotate3d",
+    "skew", "skewx", "skewy", "matrix", "matrix3d", "perspective",
+    "circle", "ellipse", "inset", "polygon", "path", "rect", "xywh", "ray",
+    "blur", "brightness", "contrast", "drop-shadow", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia",
+    "cubic-bezier", "steps", "linear", "repeat",
+    // Written like functions, in selectors and in @media:
+    "is", "not", "where", "has", "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type", "lang",
+    "and", "or",
+]);
+/** At-rules whose block holds rules, which are scoped like any other rule. */
+const GROUP_RULES = new Set(["media", "supports"]);
+/** `@keyframes`, and the same under a browser's own prefix. */
+const KEYFRAMES = /^(-[a-z]+-)?keyframes$/;
+/** Quoted text in CSS. It ends on the line it starts on. */
+const CSS_STRING = /"[^"\n\r\f]*"|'[^'\n\r\f]*'/g;
+/** What `href` and `url()` may point at, besides a `#fragment` of this document. */
 const ALLOWED_URI = /^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s]*$/i;
+/** An id: letters and digits of any alphabet, and `_ : . / -`. */
+const ID = /^[\p{L}\p{M}\p{N}_:.\/-]+$/u;
+const FRAGMENT = /^#[\p{L}\p{M}\p{N}_:.\/-]+$/u;
+/** An id as a selector writes it. There it ends at a "." or ":", which start a class or a state: "#badge.on:hover". */
+const ID_SELECTOR = /#([\p{L}\p{M}\p{N}_-]+)/gu;
+const PLAIN_NAME = /^[A-Za-z_][\w.-]*$/;
+/** A time as SMIL writes one, with or without a sign and a unit: "2s", "-0.5s", "1:30", "0:01:02.5". */
+const CLOCK = /^[+-]?[ \t\n\r]*(\d+:){0,2}(\d+(\.\d*)?|\.\d+)(h|min|s|ms)?$/i;
+/** Selectors that count elements. A <use> leaves <style>, <defs> and the like out of what it draws, so they count differently there. */
+const COUNTING = /:(nth-|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type)/i;
+/** A `url(…)` and what its brackets hold. No bracket inside, so a long run of unclosed ones is still read only once. */
+const URL_REF = /url\(([^()]*)\)/gi;
+/** A `{{name}}` that sprite.ts fills in later, in typed-in markup. */
+const PLACEHOLDER = /\{\{\s*[a-zA-Z_]\w*\s*\}\}/g;
+/**
+ * The attribute names SVG spells with a capital. An HTML parser reads every
+ * other name in lower case and puts these back as they are here.
+ */
+const CAPITALS = new Map(("attributeName attributeType baseFrequency baseProfile calcMode clipPathUnits diffuseConstant edgeMode " +
+    "filterUnits glyphRef gradientTransform gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines " +
+    "keyTimes lengthAdjust limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits " +
+    "numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX pointsAtY pointsAtZ " +
+    "preserveAlpha preserveAspectRatio primitiveUnits refX refY repeatCount repeatDur requiredExtensions " +
+    "requiredFeatures specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles " +
+    "surfaceScale systemLanguage tableValues targetX targetY textLength viewBox viewTarget xChannelSelector " +
+    "yChannelSelector zoomAndPan")
+    .split(" ")
+    .map((name) => [name.toLowerCase(), name]));
+/** What only an `<svg>` tag can use. A nested one is written as a group, and so is what the file's own tag carries. */
+const VIEWPORT = new Set(["viewbox", "width", "height", "x", "y", "preserveaspectratio", "version", "baseprofile"]);
+/** A cleaned drawing is never longer than this. Renaming makes ids and selectors longer, a small file full of them a great deal longer. */
+const MAX_CLEANED = 16 * 1024 * 1024;
+const TOO_LONG = "the drawing comes to more than 16 MB once its ids and style rules are renamed: it has too many of them";
+/**
+ * Elements are never nested deeper than this. An HTML parser stops nesting at
+ * 512 and an XML parser gives up on the whole file somewhere past that. A real
+ * drawing is a few dozen deep at most.
+ */
+const DEEPEST = 100;
+/** The selectors of one style rule are never longer than this. Each of them gets the sprite's name in front. */
+const LONGEST_SELECTORS = 16 * 1024;
+// ─── Reading a document ──────────────────────────────────────────────────────
 /**
  * Pulls the drawable content out of an SVG document.
  *
@@ -27355,39 +27793,192 @@ const ALLOWED_URI = /^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s
  * drawing silently loses whatever the stray wrapper was doing.
  */
 function parseSvgDocument(source, report) {
-    const text = stripPreamble(source);
-    const open = /<svg\b[^>]*>/i.exec(text);
-    if (!open) {
+    const text = stripPreamble(source.replace(NOT_XML, ""));
+    const start = text.search(/<svg\b/i);
+    const end = text.indexOf(">", start);
+    if (start === -1 || end === -1) {
         // Not a document — treat the whole thing as bare markup in cell coordinates.
         return { inner: text.trim() };
     }
-    if (/<[a-z]/i.test(text.slice(0, open.index))) {
+    const open = text.slice(start, end + 1);
+    if (/<[a-z]/i.test(text.slice(0, start))) {
         report?.warnings.push("markup before the root <svg> was dropped (mis-nested wrapper element)");
     }
-    const close = text.lastIndexOf("</svg>");
-    const inner = close === -1 || close < open.index
-        ? text.slice(open.index + open[0].length)
-        : text.slice(open.index + open[0].length, close);
-    const viewBox = attrValue(open[0], "viewBox") ?? boxFromSize(open[0]);
-    return { inner: inner.trim(), viewBox };
+    const close = text.lastIndexOf("</svg");
+    const inner = close < end ? text.slice(end + 1) : text.slice(end + 1, close);
+    const written = attrValue(open, "viewBox");
+    const viewBox = readViewBox(written ?? "");
+    if (written !== undefined && viewBox === undefined) {
+        report?.warnings.push(`the viewBox could not be read, so it is not used: ${truncate(written)}`);
+    }
+    // The outermost <svg> turns about the middle of the picture, and the group its attributes are written on would
+    // turn about the corner, and carry the drawing out of its cell.
+    if (attrValue(open, "transform") !== undefined) {
+        report?.warnings.push("the transform on the file's <svg> tag is not applied: put it on a <g> around the drawing");
+    }
+    // A background is something only the outermost <svg> paints.
+    if (/background(-color)?[ \t\n\r]*:/i.test(attrValue(open, "style") ?? "")) {
+        report?.warnings.push("the background on the file's <svg> tag is not drawn: put a <rect> behind the drawing");
+    }
+    // Only an <svg> tag's attributes are carried. "<svg:svg …>" is a tag of another name, and is cleaned as one.
+    const rootAttributes = new RegExp(`^<svg(${GAP}|/|>)`, "i").test(open)
+        ? open.slice("<svg".length, open.endsWith("/>") ? -2 : -1).replace(new RegExp(`${GAP}transform${GAP}*=${GAP}*("[^"]*"|'[^']*')`, "i"), "")
+        : undefined;
+    return { inner: inner.trim(), viewBox: viewBox ?? boxFromSize(open), rootAttributes };
 }
+/** Removes comments, processing instructions and the DOCTYPE. */
 function stripPreamble(source) {
-    return source
-        .replace(/<!--[\s\S]*?-->/g, "")
-        .replace(/<!DOCTYPE[^>[]*(\[[\s\S]*?\])?[^>]*>/gi, "")
-        .replace(/<\?[\s\S]*?\?>/g, "");
+    const text = cut(cut(source, "<!--", "-->"), "<?", "?>");
+    const start = text.search(/<!DOCTYPE/i);
+    if (start === -1)
+        return text;
+    // A DOCTYPE that declares entities ends at "]>", not at its first ">".
+    const rest = text.slice(start);
+    const end = (/^[^>[]*\[/.test(rest) ? /\]\s*>/ : />/).exec(rest);
+    return text.slice(0, start) + (end ? rest.slice(end.index + end[0].length) : "");
 }
-/** Falls back to `width`/`height` when the root `<svg>` has no viewBox. */
+/**
+ * Removes every `open … close` stretch, leaving `gap` where each one was. One
+ * that is never closed takes the rest of the text with it, as it does in a
+ * browser. This is a plain search rather than a pattern so that a file full of
+ * unclosed ones cannot stall the cleaner.
+ */
+function cut(text, open, close, gap = "") {
+    let out = "";
+    let at = 0;
+    for (;;) {
+        const start = text.indexOf(open, at);
+        if (start === -1)
+            return out + text.slice(at);
+        out += text.slice(at, start) + gap;
+        const end = text.indexOf(close, start + open.length);
+        if (end === -1)
+            return out;
+        at = end + close.length;
+    }
+}
+const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
+/** No drawing is measured in more units than this. It keeps every size that is worked out from one finite. */
+const LARGEST_SIZE = 1e9;
+/** A viewBox as four plain numbers, the last two above zero. Undefined when the text is not one. */
+function readViewBox(text) {
+    if (text.length > 200)
+        return undefined;
+    const parts = text.trim().split(/[\s,]+/);
+    const numbers = parts.map(Number);
+    const valid = parts.length === 4 &&
+        parts.every((part) => NUMBER.test(part)) &&
+        numbers.every((number) => Math.abs(number) <= LARGEST_SIZE) &&
+        numbers[2] > 0 &&
+        numbers[3] > 0;
+    return valid ? numbers.join(" ") : undefined;
+}
+/** How many of the drawing's own units one of each fixed unit is. One unit is one px. */
+const UNITS = { "": 1, px: 1, pt: 96 / 72, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96 };
+/**
+ * Falls back to `width`/`height` when the root `<svg>` has no viewBox. "24",
+ * "24px" and "2in" say how many of its own units the drawing is wide. A size in
+ * percent or em depends on where the drawing is shown, and says nothing.
+ */
 function boxFromSize(openTag) {
-    const w = parseFloat(attrValue(openTag, "width") ?? "");
-    const h = parseFloat(attrValue(openTag, "height") ?? "");
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0)
+    const size = (name) => {
+        const [, number, unit] = /^(.*?)(px|pt|pc|mm|cm|in)?$/is.exec((attrValue(openTag, name) ?? "").trim());
+        // Rounded, so that 25.4mm is 96 and not 95.99999999999999.
+        return NUMBER.test(number) ? Math.round(Number(number) * UNITS[(unit ?? "").toLowerCase()] * 1e6) / 1e6 : NaN;
+    };
+    const w = size("width");
+    const h = size("height");
+    if (!(w > 0 && w <= LARGEST_SIZE && h > 0 && h <= LARGEST_SIZE))
         return undefined;
     return `0 0 ${w} ${h}`;
 }
 function attrValue(tag, name) {
-    const m = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i").exec(tag);
+    const m = new RegExp(`${GAP}${name}${GAP}*=${GAP}*("([^"]*)"|'([^']*)')`, "i").exec(tag);
     return m ? m[2] ?? m[3] : undefined;
+}
+/**
+ * What separates the parts of a tag: the white space XML knows, and no other.
+ * A no-break space is a gap to JavaScript's \s and a letter to an HTML parser,
+ * which would read on through it and find attributes nobody checked.
+ */
+const GAP = "[ \\t\\n\\r]";
+const OPEN_TAG = new RegExp(`<([A-Za-z_][\\w:.-]*)((?:${GAP}+[^\\s"'<>/=]+${GAP}*=${GAP}*(?:"[^"]*"|'[^']*'))*)(${GAP}*)(/?)>`, "y");
+const CLOSE_TAG = new RegExp(`</([A-Za-z_][\\w:.-]*)${GAP}*>`, "y");
+const ATTRIBUTE = new RegExp(`(${GAP}+)([^\\s"'<>/=]+)${GAP}*=${GAP}*(?:"([^"]*)"|'([^']*)')`, "g");
+/**
+ * Splits markup into tokens. Only well-formed tags count as tags: a `<` that
+ * does not start one is text, and is escaped like any other text on the way out.
+ */
+function tokenize(markup) {
+    const tokens = [];
+    let at = 0;
+    while (at < markup.length) {
+        const lt = markup.indexOf("<", at);
+        if (lt === -1) {
+            tokens.push({ kind: "text", text: unescape(markup.slice(at)) });
+            break;
+        }
+        if (lt > at)
+            tokens.push({ kind: "text", text: unescape(markup.slice(at, lt)) });
+        if (markup.startsWith("<![CDATA[", lt)) {
+            // A CDATA section is text that was written without escaping.
+            const end = markup.indexOf("]]>", lt);
+            tokens.push({ kind: "text", text: markup.slice(lt + 9, end === -1 ? markup.length : end) });
+            at = end === -1 ? markup.length : end + 3;
+            continue;
+        }
+        OPEN_TAG.lastIndex = lt;
+        CLOSE_TAG.lastIndex = lt;
+        const open = OPEN_TAG.exec(markup);
+        const close = open ? null : CLOSE_TAG.exec(markup);
+        if (open) {
+            // An XML parser reads a line break or tab in an attribute as a space, and an HTML parser keeps it.
+            // Written as a space, it is the same to both, and to the checks here.
+            const attributes = [...open[2].matchAll(ATTRIBUTE)].map((m) => ({ space: m[1], name: m[2], value: unescape(m[3] ?? m[4]).replace(/[\t\n\r]/g, " ") }));
+            tokens.push({ kind: "open", name: open[1], attributes, tail: open[3], selfClosing: open[4] === "/" });
+            at = lt + open[0].length;
+        }
+        else if (close) {
+            tokens.push({ kind: "close", name: close[1] });
+            at = lt + close[0].length;
+        }
+        else {
+            tokens.push({ kind: "text", text: "<", broken: true });
+            at = lt + 1;
+        }
+    }
+    return tokens;
+}
+const NAMED_CHARACTERS = new Map([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"]]);
+/**
+ * Turns `&amp;`, `&#38;` and `&#x26;` into the characters they stand for. Other
+ * references stay as text. One that stands for a character XML does not allow
+ * stands for nothing.
+ */
+function unescape(text) {
+    return text.replace(/&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (all, ref) => {
+        if (ref[0] !== "#")
+            return NAMED_CHARACTERS.get(ref) ?? all;
+        const code = /^#x/i.test(ref) ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
+        return code <= 0x10ffff ? String.fromCodePoint(code).replace(NOT_XML, "") : all;
+    });
+}
+/**
+ * Characters XML does not allow at all, even written as a reference. They are
+ * taken out where text comes in, before anything is checked. Taking them out
+ * afterwards would join the text around them into something nobody checked:
+ * "url", one of these, "(" would be written as "url(".
+ */
+const NOT_XML = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+/** Whether every character of a piece of text is one XML allows. */
+function isXmlText(text) {
+    return text.replace(NOT_XML, "") === text;
+}
+function escapeText(text) {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function escapeAttribute(value) {
+    return escapeText(value).replace(/"/g, "&quot;");
 }
 /**
  * Strips active content and rewrites every identifier and reference so the
@@ -27395,143 +27986,505 @@ function attrValue(tag, name) {
  *
  * @param idPrefix prepended to every `id` the markup declares.
  * @param scopeSelector CSS selector that `<style>` rules are scoped under, e.g.
- *        `#sprite-corgi`. Rules are left global when omitted.
+ *        `#sprite-corgi`. Without one, `<style>` blocks are removed: there is
+ *        nothing to keep their rules from reaching the rest of the document.
  */
 function sanitizeSvgMarkup(markup, idPrefix, scopeSelector, report) {
-    let out = stripPreamble(markup);
-    for (const el of FORBIDDEN_ELEMENTS) {
-        const before = out;
-        out = out
-            .replace(new RegExp(`<${el}\\b[^>]*>[\\s\\S]*?</${el}\\s*>`, "gi"), "")
-            .replace(new RegExp(`<${el}\\b[^>]*/>`, "gi"), "");
-        if (before !== out)
-            report?.warnings.push(`removed <${el}> element(s)`);
+    const tokens = tokenize(stripPreamble(markup.replace(NOT_XML, "")));
+    const said = new Set(report?.warnings);
+    const cleaning = {
+        ids: collectIds(tokens),
+        rename: (id) => `${idPrefix}-${id}`,
+        warn: (message) => {
+            if (!said.has(message))
+                report?.warnings.push(message);
+            said.add(message);
+        },
+    };
+    let out = "";
+    const open = []; // the elements written so far that are still open
+    const openCount = new Map(); // how many of each name, so a stray closing tag is known at once
+    let stray = 0;
+    let unclosed = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.kind === "text") {
+            if (token.broken)
+                cleaning.warn("a tag that is not well-formed XML was read as text, which draws nothing");
+            out += escapeText(token.text);
+        }
+        else if (token.kind === "close") {
+            const name = outputName(token.name);
+            if (!openCount.get(name)) {
+                stray++;
+                continue;
+            }
+            // Close everything opened since, then the element itself.
+            for (;;) {
+                const closed = open.pop();
+                openCount.set(closed, openCount.get(closed) - 1);
+                out += `</${closed}>`;
+                if (closed === name)
+                    break;
+                unclosed++;
+            }
+        }
+        else if (!isKept(token)) {
+            const warning = removalWarning(token.name);
+            if (warning)
+                cleaning.warn(warning);
+            i = endOfElement(tokens, i);
+        }
+        else if (token.name === "style") {
+            const end = endOfElement(tokens, i);
+            const css = tokens.slice(i + 1, end).map((inside) => (inside.kind === "text" ? inside.text : "")).join("");
+            out += cleanStyle(css, scopeSelector, cleaning);
+            i = end;
+        }
+        else {
+            const name = outputName(token.name);
+            if (token.name === "svg" && token.attributes.some((a) => ["x", "y", "viewbox"].includes(a.name.toLowerCase()))) {
+                cleaning.warn("a nested <svg> is drawn as a plain group: its x, y, width, height and viewBox are not applied");
+            }
+            out += `<${name}${cleanAttributes(token, cleaning)}${token.tail}${token.selfClosing ? "/>" : ">"}`;
+            if (!token.selfClosing) {
+                open.push(name);
+                openCount.set(name, (openCount.get(name) ?? 0) + 1);
+                if (open.length > DEEPEST)
+                    throw new Error(`the drawing has elements nested more than ${DEEPEST} deep`);
+            }
+        }
+        if (out.length > MAX_CLEANED)
+            throw new Error(TOO_LONG);
     }
-    // Nested <svg> elements bring their own viewport and coordinate system; flatten
-    // them to plain groups so the sprite stays one drawing in cell coordinates.
-    out = out.replace(/<svg\b[^>]*>/gi, "<g>").replace(/<\/svg\s*>/gi, "</g>");
-    const ids = collectIds(out);
-    const rename = (id) => `${idPrefix}-${id}`;
-    out = out.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_all, css) => `<style>${scopeCss(css, ids, rename, scopeSelector, report)}</style>`);
-    out = out.replace(/<[^>]*>/g, (tag) => cleanTag(tag, ids, rename, report));
-    return balanceTags(out, report);
+    unclosed += open.length;
+    while (open.length > 0)
+        out += `</${open.pop()}>`;
+    if (stray > 0)
+        cleaning.warn(`dropped ${stray} unmatched closing tag(s)`);
+    if (unclosed > 0)
+        cleaning.warn(`closed ${unclosed} unclosed element(s)`);
+    return out;
 }
-function collectIds(markup) {
+function collectIds(tokens) {
     const ids = new Set();
-    const re = /\sid\s*=\s*("([^"]*)"|'([^']*)')/gi;
-    let m;
-    while ((m = re.exec(markup)) !== null) {
-        const id = (m[2] ?? m[3] ?? "").trim();
-        if (id)
-            ids.add(id);
+    for (const token of tokens) {
+        if (token.kind !== "open")
+            continue;
+        for (const { name, value } of token.attributes) {
+            if (name.toLowerCase() === "id" && ID.test(value.trim()))
+                ids.add(value.trim());
+        }
     }
     return ids;
 }
-function cleanTag(tag, ids, rename, report) {
-    // Event handlers: any attribute named on*.
-    let out = tag.replace(/\son[a-zA-Z]+\s*=\s*("[^"]*"|'[^']*'|[^\s/>]+)/g, () => {
-        report?.warnings.push("removed inline event handler");
-        return "";
-    });
-    // Identifier declarations.
-    out = out.replace(/(\sid\s*=\s*)("([^"]*)"|'([^']*)')/gi, (_all, lead, _q, dq, sq) => {
-        const id = (dq ?? sq ?? "").trim();
-        return id ? `${lead}"${rename(id)}"` : "";
-    });
-    // References: same-document fragments are rewritten, everything else dropped.
-    out = out.replace(/(\s(?:xlink:href|href)\s*=\s*)("([^"]*)"|'([^']*)')/gi, (all, lead, _q, dq, sq) => {
-        const value = (dq ?? sq ?? "").trim();
-        if (value.startsWith("#")) {
-            const id = value.slice(1);
-            return ids.has(id) ? `${lead}"#${rename(id)}"` : all;
-        }
-        if (ALLOWED_URI.test(value))
-            return all;
-        report?.warnings.push(`removed external reference: ${truncate(value)}`);
-        return "";
-    });
-    return rewriteUrlRefs(out, ids, rename, report);
+/** A nested `<svg>` brings its own viewport. It is written as a plain group, so the sprite stays one drawing. */
+function outputName(name) {
+    return name === "svg" ? "g" : name;
 }
-/** Rewrites `url(#id)` inside paint and style attributes; drops remote `url()`. */
-function rewriteUrlRefs(text, ids, rename, report) {
-    return text.replace(/url\(\s*(['"]?)([^)'"]*)\1\s*\)/gi, (all, _q, target) => {
-        const value = target.trim();
-        if (value.startsWith("#")) {
-            const id = value.slice(1);
-            return ids.has(id) ? `url(#${rename(id)})` : all;
+/** What to say about an element that is removed, or undefined to say nothing. */
+function removalWarning(name) {
+    if (DESCRIPTIVE.has(name))
+        return undefined;
+    if (ANIMATIONS.has(name))
+        return `removed <${name}> element(s) that would change a link, a style or an event handler`;
+    // Editor extras (sodipodi:namedview, rdf:RDF) go quietly. A drawing element under a prefix does not.
+    if (name.includes(":") && !ALLOWED_ELEMENTS.has(name.slice(name.indexOf(":") + 1)))
+        return undefined;
+    return `removed <${name}> element(s)`;
+}
+function isKept(tag) {
+    if (!ALLOWED_ELEMENTS.has(outputName(tag.name)))
+        return false;
+    if (!ANIMATIONS.has(tag.name))
+        return true;
+    // An animation may change how a drawing looks, never where it points or what it runs.
+    for (const { name, value } of tag.attributes) {
+        if (name.toLowerCase() !== "attributename")
+            continue;
+        const target = value.trim().toLowerCase();
+        if (!/^[a-z][a-z0-9-]*$/.test(target) || target === "href" || target === "style" || target.startsWith("on")) {
+            return false;
         }
-        if (ALLOWED_URI.test(value))
+    }
+    return true;
+}
+/**
+ * The index of the token that closes the element opened at `start`: the last
+ * token, when nothing does. Only tags with the element's own name are counted,
+ * so an unclosed tag inside it does not carry the end past its closing tag.
+ */
+function endOfElement(tokens, start) {
+    const first = tokens[start];
+    const name = first.kind === "open" ? first.name : "";
+    let depth = 0;
+    for (let i = start; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.kind === "open" && token.name === name && !token.selfClosing)
+            depth++;
+        if (token.kind === "close" && token.name === name)
+            depth--;
+        if (depth <= 0)
+            return i;
+    }
+    return tokens.length - 1;
+}
+/** Writes out the attributes of a tag that may stay. */
+function cleanAttributes(tag, cleaning) {
+    let out = "";
+    const seen = new Set();
+    for (const { space, name, value } of tag.attributes) {
+        const lower = name.toLowerCase();
+        // An XML parser reads a name as it is written, and an HTML parser reads "FILL" as fill and "viewbox" as viewBox.
+        // A name the two read differently did nothing in the file as its author saw it, and is not written.
+        if (name !== (CAPITALS.get(lower) ?? lower))
+            continue;
+        if (seen.has(lower))
+            continue; // two attributes with one name are not XML: the first is kept
+        seen.add(lower);
+        const kept = cleanAttribute(tag.name, lower, value, cleaning);
+        if (kept !== undefined)
+            out += `${space}${name}="${escapeAttribute(kept)}"`;
+    }
+    return out;
+}
+/** The value an attribute is written with, or undefined when the attribute goes. */
+function cleanAttribute(element, name, value, cleaning) {
+    const { ids, rename, warn } = cleaning;
+    // Namespace declarations, and attributes from other namespaces (inkscape:label, xml:base).
+    if (name === "xmlns")
+        return undefined;
+    const known = name === "xlink:href" || name === "xml:space" || name === "xml:lang";
+    if (!known && !PLAIN_NAME.test(name))
+        return undefined;
+    if (name.startsWith("on")) {
+        warn("removed inline event handler");
+        return undefined;
+    }
+    // Labels an editor leaves behind, like data-name="Layer 1 (copy)". Nothing draws from them.
+    if (name.startsWith("data-") || name.startsWith("aria-"))
+        return value;
+    if (outputName(element) === "g" && VIEWPORT.has(name))
+        return undefined;
+    if (name === "id") {
+        const id = value.trim();
+        if (ids.has(id))
+            return rename(id);
+        if (id)
+            warn("removed ids that are not plain names (letters, digits and _ : . / -)");
+        return undefined;
+    }
+    // References: same-document fragments are rewritten, everything else dropped.
+    if (name === "href" || name === "xlink:href") {
+        const target = value.trim();
+        if (element === "a") {
+            // Without its address a link is not a link. It stays as the group it also is.
+            warn(`removed a link: ${truncate(target)}`);
+            return undefined;
+        }
+        // Renamed whether or not the drawing declares the id: a reference never reaches outside it.
+        if (FRAGMENT.test(target))
+            return `#${rename(target.slice(1))}`;
+        if (ALLOWED_URI.test(target))
+            return target;
+        const what = target.startsWith("#")
+            ? "a reference to an id that is not a plain name"
+            : /^data:/i.test(target)
+                ? "an embedded file that is not a PNG, JPEG, GIF or WebP image"
+                : "external reference";
+        warn(`removed ${what}: ${truncate(target)}`);
+        return undefined;
+    }
+    // Ids are renamed, and the name an animation waits for is not: SMIL reads the "-" in a renamed id as a minus.
+    // "wheel.end" names an id, "1.5s" is a time.
+    // What waits for an id is written as "indefinite", which is how long it would wait, and names nothing outside the sprite.
+    // A part with a dot that is not a time ("1.5s", "0:01.5") names an element, whatever follows the dot.
+    if (name === "begin" || name === "end") {
+        const times = value.split(";").filter((part) => !part.includes(".") || CLOCK.test(part.trim()));
+        if (times.length < value.split(";").length) {
+            warn(`an animation waits for another element by its id, which never happens here because ids are renamed: ${name}="${truncate(value)}" (use a time instead)`);
+            value = times.join(";").trim() || "indefinite";
+        }
+    }
+    // A comment is cut out of what is written, not only of what is checked: one
+    // that opens inside quoted text would hide whatever stands before its end.
+    const css = cut(value, "/*", "*/", " ");
+    const written = rewriteUrlRefs(css, cleaning);
+    // A style attribute holds settings, not rules. A rule in one could name elements outside the sprite.
+    const holdsRule = name === "style" && css.replace(PLACEHOLDER, "").includes("{");
+    // The text is checked as it came and as it is written, so that rewriting a url() cannot uncover anything.
+    const problem = holdsRule ? "it has a rule inside it" : placeholderProblem(css) ?? cssProblem(css) ?? cssProblem(written);
+    if (problem) {
+        warn(`removed the attribute ${name}: ${problem}`);
+        // Without a begin an animation starts at once. The one written did not start at all, or not on its own.
+        return name === "begin" ? "indefinite" : undefined;
+    }
+    return written;
+}
+/**
+ * Why the {{placeholders}} in an attribute cannot stay where they are. A value
+ * is filled in after the attribute was checked. It holds no bracket, quote or
+ * colon, but it could still finish a name the markup left half written in front
+ * of a bracket ("u{{x}}(…)" filled with "rl"), and an empty one would join the
+ * two halves of a comment mark.
+ */
+function placeholderProblem(css) {
+    if (/\}\}[\w\-\u{80}-\u{10FFFF}]*\(/u.test(css))
+        return "a {{placeholder}} touches the name of a function";
+    if (/\/(\{\{[^{}]*\}\})+\*|\*(\{\{[^{}]*\}\})+\//.test(css))
+        return "a {{placeholder}} stands inside a comment mark";
+    return undefined;
+}
+// ─── CSS ─────────────────────────────────────────────────────────────────────
+/** Why a piece of CSS, with its comments already cut out, cannot be kept. Undefined when it can. */
+function cssProblem(css) {
+    if (css.includes("\\"))
+        return "it uses a backslash escape";
+    // A name followed by a bracket, unless it is the name of an at-rule: "@media (…)".
+    // Quoted text is only text: a font called "Noto Sans (Display)" calls nothing.
+    for (const [, name] of css.replace(CSS_STRING, "").matchAll(/(?<![@\w-])([\w-]+)\s*\(/g)) {
+        if (!ALLOWED_FUNCTIONS.has(name.toLowerCase()))
+            return `it calls ${name}()`;
+    }
+    if (unreadableUrl(css))
+        return "it has a url() that cannot be read";
+    return undefined;
+}
+/** Whether some url( is written in a way rewriteUrlRefs cannot read. It would be left as it is. */
+function unreadableUrl(css) {
+    const written = css.match(/url\s*\(/gi) ?? [];
+    const readable = [...css.matchAll(URL_REF)].filter(([, inside]) => urlTarget(inside) !== undefined);
+    return written.length !== readable.length;
+}
+/** The address a `url(…)` holds, without its quotes. Undefined when it is not written in a way we read. */
+function urlTarget(inside) {
+    const text = cssTrim(inside);
+    const quoted = text.length > 1 && (text[0] === '"' || text[0] === "'") && text.endsWith(text[0]);
+    const target = quoted ? text.slice(1, -1) : text;
+    return /["']/.test(target) ? undefined : cssTrim(target);
+}
+/**
+ * Without the whitespace around it, as CSS counts whitespace. A no-break space
+ * is not whitespace there: a browser reads `url(` + one + `#a)` as a file name.
+ */
+function cssTrim(text) {
+    const space = " \t\n\r\f";
+    let start = 0;
+    let end = text.length;
+    while (start < end && space.includes(text[start]))
+        start++;
+    while (end > start && space.includes(text[end - 1]))
+        end--;
+    return text.slice(start, end);
+}
+/**
+ * Rewrites `url(#id)` to the renamed id, whether or not the drawing declares
+ * that id. An allowed `data:` image is left as it is. Any other `url()` becomes `none`.
+ */
+function rewriteUrlRefs(css, cleaning) {
+    const { rename, warn } = cleaning;
+    const written = css.replace(URL_REF, (all, inside) => {
+        const target = urlTarget(inside) ?? "";
+        if (FRAGMENT.test(target))
+            return `url(#${rename(target.slice(1))})`;
+        if (ALLOWED_URI.test(target))
             return all;
-        report?.warnings.push(`removed external url(): ${truncate(value)}`);
+        const what = target.startsWith("#") ? "to an id that is not a plain name" : "that is neither an #id nor an embedded image";
+        warn(`removed a url() ${what}: ${truncate(target)}`);
         return "none";
     });
+    // A renamed id is many times as long as "a". This stops before anything reads the longer text.
+    if (written.length > MAX_CLEANED)
+        throw new Error(TOO_LONG);
+    return written;
 }
 /**
- * Scopes a sprite's CSS under `scopeSelector` and renames the ids it references.
- * At-rules are left alone — they cannot be scoped by prefixing — and reported so
- * a theme author knows their keyframes are shared with the whole document.
+ * Cleans the contents of a `<style>` block and scopes its rules to the sprite.
+ * A rule with anything doubtful in it is removed and the rest stays. The whole
+ * block goes only when it cannot be told where its rules begin and end.
  */
-function scopeCss(css, ids, rename, scopeSelector, report) {
-    // Angle brackets inside CSS would be read as markup by the tag passes that
-    // follow, so they are neutralized — which does change a child combinator into a
-    // descendant one, hence the warning rather than a silent rewrite.
-    let out = css;
-    if (/[<>]/.test(out)) {
-        report?.warnings.push("angle brackets in a <style> block were removed (use descendant selectors)");
-        out = out.replace(/[<>]/g, " ");
+function cleanStyle(source, scopeSelector, cleaning) {
+    if (!scopeSelector) {
+        cleaning.warn("removed a <style> block: only a drawing with its own viewBox can carry one");
+        return "";
     }
-    out = rewriteUrlRefs(out, ids, rename, report);
-    out = out.replace(/#([A-Za-z_][\w:.-]*)/g, (all, id) => (ids.has(id) ? `#${rename(id)}` : all));
-    if (!scopeSelector)
-        return out;
-    return out.replace(/(^|})([^{}]+)(\{)/g, (all, close, selectors, brace) => {
-        const trimmed = selectors.trim();
-        if (!trimmed)
-            return all;
-        if (trimmed.startsWith("@")) {
-            report?.warnings.push(`at-rule left unscoped: ${truncate(trimmed)}`);
-            return all;
-        }
-        const scoped = trimmed
-            .split(",")
-            .map((s) => `${scopeSelector} ${s.trim()}`)
-            .join(", ");
-        return `${close}${scoped} ${brace}`;
-    });
+    const css = cut(source, "/*", "*/", " ");
+    const problem = styleSheetProblem(css);
+    if (problem) {
+        cleaning.warn(`removed a <style> block: ${problem}`);
+        return "";
+    }
+    const rules = scopeRules(rewriteUrlRefs(css, cleaning), scopeSelector, cleaning);
+    return rules ? `<style>${escapeText(rules)}</style>` : "";
+}
+/** Why a style sheet cannot be read rule by rule, or undefined when it can. */
+function styleSheetProblem(css) {
+    if (css.includes("\\"))
+        return "it uses a backslash escape";
+    // A value filled in later could add a selector that nothing has scoped.
+    if (css.includes("{{"))
+        return "it has a {{placeholder}}: those go in attributes";
+    // scopeRules counts braces, so quoted text has to be what a browser would read
+    // it as: closed on the line it opens on, and holding no brace.
+    if (/["']/.test(css.replace(/"[^"\n\r\f{}]*"|'[^'\n\r\f{}]*'/g, ""))) {
+        return "it has quoted text that holds a brace or is left open";
+    }
+    // A brace inside a url() is one a browser does not count. rewriteUrlRefs takes every url() it can read out of the way.
+    if (unreadableUrl(css))
+        return "it has a url() that cannot be read";
+    if (!bracesStandAlone(css.replace(URL_REF, "")))
+        return "it has a bracket that is left open or holds a brace";
+    return undefined;
 }
 /**
- * Drops closing tags with no matching open tag and closes anything left open, so
- * a malformed sprite can never leak its nesting into the surrounding document.
- *
- * SVG is XML, which has no void elements: a tag either self-closes with `/>` or
- * has a closing tag. `<circle>…</circle>` wrapping an `<animate>` is ordinary and
- * must survive untouched.
+ * Whether a browser counts the braces of a style sheet the way scopeRules does.
+ * It does not count one inside ( ) or [ ], and one of those left open takes in
+ * every brace after it. So each has to be closed, by its own kind, before the
+ * next brace.
  */
-function balanceTags(markup, report) {
-    const stack = [];
-    let stray = 0;
-    const out = markup.replace(/<\/?([a-zA-Z][\w:.-]*)\b[^>]*>/g, (tag, name) => {
-        if (tag.startsWith("</")) {
-            const at = stack.lastIndexOf(name);
-            if (at === -1) {
-                stray++;
-                return "";
-            }
-            stack.length = at;
-            return tag;
+function bracesStandAlone(css) {
+    const open = [];
+    for (const ch of css.replace(CSS_STRING, "")) {
+        if (ch === "(")
+            open.push(")");
+        else if (ch === "[")
+            open.push("]");
+        else if (ch === ")" || ch === "]") {
+            if (open.pop() !== ch)
+                return false;
         }
-        if (!/\/>$/.test(tag))
-            stack.push(name);
-        return tag;
-    });
-    if (stray > 0)
-        report?.warnings.push(`dropped ${stray} unmatched closing tag(s)`);
-    if (stack.length > 0)
-        report?.warnings.push(`closed ${stack.length} unclosed element(s)`);
-    return out + stack.reverse().map((name) => `</${name}>`).join("");
+        else if ((ch === "{" || ch === "}") && open.length > 0)
+            return false;
+    }
+    return open.length === 0;
 }
+/**
+ * Writes out a style sheet rule by rule, each with `scope` in front of its
+ * selectors. The rules inside `@media` and `@supports` are scoped the same way.
+ * `@keyframes` blocks cannot be scoped by prefixing: they are kept as they are
+ * and reported, so a theme author knows their keyframes are shared with the
+ * whole document. Everything else that is not a plain rule is left out.
+ */
+function scopeRules(css, scope, cleaning) {
+    let out = "";
+    let head = 0; // where the text since the last rule ended starts: selectors, or an at-rule's own line
+    let body = 0; // where the inside of the rule being read starts, one past its opening brace
+    let depth = 0; // how deep inside that rule's braces
+    let groups = 0; // how many @media and @supports blocks are open
+    let quote = ""; // the mark that opened the quoted text a head is in the middle of
+    for (let i = 0; i < css.length; i++) {
+        const ch = css[i];
+        if (depth > 0) {
+            if (ch === "{")
+                depth++;
+            if (ch === "}")
+                depth--;
+            if (depth === 0) {
+                out += scopedRule(css.slice(head, body - 1), css.slice(body, i), scope, cleaning);
+                if (out.length > MAX_CLEANED)
+                    throw new Error(TOO_LONG);
+                head = i + 1;
+            }
+        }
+        else if (quote || ch === '"' || ch === "'") {
+            quote = quote === "" ? ch : ch === quote ? "" : quote;
+        }
+        else if (ch === ";") {
+            // The end of a line like @import "…"; or @charset "…";
+            const line = css.slice(head, i);
+            const name = atRuleName(line);
+            if (line.trim())
+                cleaning.warn(`removed ${name ? `@${name}` : "text that is not a rule"} from a <style> block`);
+            head = i + 1;
+        }
+        else if (ch === "{") {
+            const line = css.slice(head, i);
+            if (GROUP_RULES.has(atRuleName(line) ?? "") && !cssProblem(line)) {
+                out += `${line.trim()} {`;
+                groups++;
+                head = i + 1;
+            }
+            else {
+                depth = 1;
+                body = i + 1;
+            }
+        }
+        else if (ch === "}") {
+            head = i + 1; // it closes a group, or nothing: then it goes, with what led up to it
+            if (groups > 0) {
+                out += "}";
+                groups--;
+            }
+        }
+    }
+    if (depth > 0)
+        out += scopedRule(css.slice(head, body - 1), css.slice(body), scope, cleaning); // a rule the end of the sheet closes
+    return out + "}".repeat(groups);
+}
+/** The name of the at-rule a head starts with: "media" for "@media (…)". Undefined for a plain rule. */
+function atRuleName(head) {
+    return /^\s*@([\w-]+)/.exec(head)?.[1].toLowerCase();
+}
+/** One rule written out under `scope`, or nothing, with a warning, when it cannot be kept. */
+function scopedRule(head, body, scope, cleaning) {
+    const { ids, rename, warn } = cleaning;
+    const own = head.trim();
+    const atRule = atRuleName(own);
+    const problem = ruleProblem(own, body, atRule);
+    if (problem) {
+        warn(`removed a rule from a <style> block: ${problem}`);
+        return "";
+    }
+    if (atRule) {
+        warn(`at-rule left unscoped: ${truncate(own)}`);
+        return `${own} {${body}}`;
+    }
+    if (COUNTING.test(own))
+        warn(`a style rule counts elements, and a drawing shown as a sprite has fewer of them (no <style> or <defs>): use a class instead: ${truncate(own)}`);
+    // Every comma gets the scope, also one inside :is(…) or quoted text. Too much scope cannot leak, and too little can.
+    const selectors = own.split(",").map((selector) => {
+        const one = selector.trim().replace(ID_SELECTOR, (all, id) => (ids.has(id) ? `#${rename(id)}` : all));
+        // ":root" and "svg" are the whole drawing, and here the whole drawing is the sprite's own element.
+        const root = ROOT.exec(one);
+        return root ? scope + one.slice(root[1].length) : `${scope} ${one}`;
+    });
+    return `${selectors.join(", ")} {${body}}`;
+}
+/** ":root" or "svg" on its own, or leading down into the drawing. Not ":root ~ x", which would lead out to its neighbours. */
+const ROOT = /^(:root|svg)(\s*>|\s+[^\s+~]|\s*$)/i;
+/** What a @keyframes block holds: steps, each with one pair of braces. */
+const STEPS = /^([^{}]*\{[^{}]*\})*[^{}]*$/;
+/** Why one rule of a style sheet cannot be kept, or undefined when it can. */
+function ruleProblem(head, body, atRule) {
+    if (head.length > LONGEST_SELECTORS)
+        return "its selectors run to more than 16 KB";
+    // Only @keyframes is kept as a rule of its own. @media and @supports get here when their own line is the problem.
+    if (atRule && !KEYFRAMES.test(atRule))
+        return (GROUP_RULES.has(atRule) && cssProblem(head)) || `it is an @${atRule} rule`;
+    const problem = cssProblem(`${head} {${body}}`);
+    if (problem)
+        return problem;
+    if (atRule)
+        return STEPS.test(body) ? undefined : "its keyframes hold more than steps";
+    // A rule inside a rule takes its selectors from the outer one in ways that prefixing does not cover.
+    if (body.includes("{"))
+        return "it has another rule inside it";
+    // Every comma ends a selector here, so one inside quoted text would cut that text in two.
+    if ((head.match(CSS_STRING) ?? []).some((quoted) => quoted.includes(",")))
+        return "its selector has a comma inside quoted text";
+    const selectors = head.replace(CSS_STRING, "").split(",");
+    // With nothing after the scope, the rule would paint the whole sprite. A browser drops such a rule.
+    if (selectors.some((selector) => selector.trim() === ""))
+        return "it has an empty selector";
+    // A selector that starts with one of these picks the sprite's neighbours, not its contents.
+    if (selectors.some((selector) => /^\s*[>+~]/.test(selector)))
+        return "its selector starts with >, + or ~";
+    return undefined;
+}
+/** Shortened for a message, and without characters that would move a terminal's cursor. */
 function truncate(value) {
-    return value.length > 60 ? `${value.slice(0, 57)}…` : value;
+    const plain = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+    return plain.length > 60 ? `${plain.slice(0, 57)}…` : plain;
 }
 //# sourceMappingURL=svg-asset.js.map
 
