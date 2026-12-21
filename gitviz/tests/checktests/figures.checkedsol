@@ -1,0 +1,6 @@
+3:12 error: leader needs a sprite, or both right= and left=
+4:15 error: followers[4] must be Figure(...)
+5:9 error: followers[0] needs a sprite, or both right= and left=
+6:31 error: followers[1] rotate must be True or False
+7:29 error: followers[2] vars must be a table of text, like {"color": "#FF0000"}
+8:27 error: followers[3] up: there is no sprite called "nope". Sprites you can use: tile, wall, floor, dot, cherry, pacman, ghost

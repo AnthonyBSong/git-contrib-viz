@@ -1,0 +1,3 @@
+4:23 error: sprite "blob": series "shift": a value may only hold letters, digits, spaces and # . , ; % + - _, 200 characters at most (got "url(https://example.com/a)")
+9:29 error: followers[1] vars "tint": a value may only hold letters, digits, spaces and # . , ; % + - _, 200 characters at most (got "red\"/><script>alert(1)</script>")
+10:29 error: followers[2] vars "tint": a value may only hold letters, digits, spaces and # . , ; % + - _, 200 characters at most (got "rgb(255, 0, 0)")

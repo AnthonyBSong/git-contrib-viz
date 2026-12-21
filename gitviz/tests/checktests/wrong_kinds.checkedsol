@@ -1,0 +1,8 @@
+2:13 error: sprites must be a list of Sprite(...)
+3:11 error: walls must be a sprite name, or a list of sprite names and Pick(...)
+4:12 error: pellet must be a sprite name, or a list of sprite names and Pick(...)
+5:11 error: bonus must be Bonus(...), or None for no bonus item
+6:12 error: leader must be Figure(...)
+7:15 error: followers must be a list of Figure(...); use [] for none
+8:16 error: background must be Background(dark=..., light=...)
+9:12 error: layout must be Layout(...)

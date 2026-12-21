@@ -1,0 +1,1 @@
+3:28 error: sprite "blob": svg markup is written into every cell that shows it, so the most is 64 KB; put a bigger drawing in a file and use file=

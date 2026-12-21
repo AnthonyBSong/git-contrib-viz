@@ -1,0 +1,3 @@
+7:11 error: walls: sprite "ghost" has {{color}}, {{dur}}, {{keyTimes}}, {{pupilLeft}}, {{pupilRight}} in its markup, which only a Figure can fill in, so it cannot be used for walls
+8:11 error: floor: sprite "tinted-left" has {{tint}} in its markup, which only a Figure can fill in, so it cannot be used for floor
+10:17 error: bonus: sprite "tinted" has {{tint}} in its markup, which only a Figure can fill in, so it cannot be used for bonus

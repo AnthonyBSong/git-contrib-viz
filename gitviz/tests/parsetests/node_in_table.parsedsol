@@ -1,0 +1,5 @@
+Theme @1:9
+  leader:
+    Figure @1:22
+      sprite: "pacman"
+      vars: {"color": "Sprite(...)"}

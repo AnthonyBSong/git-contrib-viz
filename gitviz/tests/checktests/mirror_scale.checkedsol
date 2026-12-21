@@ -1,0 +1,1 @@
+4:54 error: sprite "dog-left": a mirror is drawn at the size of the sprite it mirrors, so put scale on "dog-right" instead

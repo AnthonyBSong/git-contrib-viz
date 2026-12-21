@@ -1,0 +1,2 @@
+2:13 error: sprites must be a list of Sprite(...) (found Pick(...))
+3:11 error: walls must list sprite names and Pick(...) (found Sprite(...))

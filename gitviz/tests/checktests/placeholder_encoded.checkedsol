@@ -1,0 +1,1 @@
+5:12 error: leader: sprite "coat" has {{tint}} in its markup; give the figure vars for it, like vars={"tint": "..."}

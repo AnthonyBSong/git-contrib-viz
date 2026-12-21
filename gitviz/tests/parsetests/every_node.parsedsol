@@ -1,0 +1,62 @@
+Theme @5:9
+  name: "Every Node"
+  description: "One of everything"
+  author: "someone"
+  homepage: "https://example.com"
+  sprites:
+    Sprite @11:9
+      name: "a"
+      file: "sprites/a.svg"
+      scale: 0.75
+    Sprite @12:9
+      name: "b"
+      svg: "<rect width='14' height='14'/>"
+    Sprite @13:9
+      name: "c"
+      mirror: "a"
+    Sprite @14:9
+      name: "d"
+      svg: "<circle r='{{size}}'/>"
+      series: {"size": {"right": 1, "left": 2, "up": -3, "down": 4.5}}
+  walls:
+    "a"
+    Pick @16:17
+      sprite: "b"
+      weight: 2
+    Pick @16:38
+      sprite: "c"
+      count: 1
+  floor: null
+  pellet: "a"
+  bonus:
+    Bonus @19:11
+      sprite: "b"
+      rate: 0.1
+      effect:
+        Effect @19:39
+          steps: 10
+          swap: {"a": "b"}
+  leader:
+    Figure @20:12
+      sprite: "a"
+      rotate: true
+  followers:
+    Figure @22:9
+      right: "a"
+      left: "c"
+      up: "b"
+      down: "d"
+      vars: {"color": "#fff"}
+    Figure @23:9
+      sprite: "b"
+  follower_spacing: 2
+  formation: "single"
+  background:
+    Background @27:16
+      dark: "#000000"
+  layout:
+    Layout @28:12
+      cell_size: 16
+      cell_gap: 1
+      padding: 10
+      step_duration: 0.1

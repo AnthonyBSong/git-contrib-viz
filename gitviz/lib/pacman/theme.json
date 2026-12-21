@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "id": "pacman",
+  "name": "Pac-Man",
+  "description": "Pac-Man eats dots and cherries with four ghosts trailing behind.",
+  "background": {
+    "dark": "#0d1117",
+    "light": "#ffffff"
+  },
+  "sprites": {
+    "wall": {
+      "inline": "<rect x=\"1\" y=\"1\" width=\"12\" height=\"12\" rx=\"1.5\"\n    fill=\"#0f1b3d\" stroke=\"#3b82f6\" stroke-width=\"1.5\"/>"
+    },
+    "floor": {
+      "inline": "<rect x=\"2\" y=\"2\" width=\"10\" height=\"10\" rx=\"2\" fill=\"#161b22\"/>"
+    },
+    "dot": {
+      "inline": "<circle cx=\"7\" cy=\"7\" r=\"3.5\" fill=\"#FFD700\">{{children}}</circle>"
+    },
+    "cherry": {
+      "inline": "<g>\n    {{children}}\n    <rect x=\"6\" y=\"0\" width=\"2\" height=\"1\" fill=\"#3a7d44\"/>\n    <rect x=\"5\" y=\"1\" width=\"1\" height=\"1\" fill=\"#3a7d44\"/><rect x=\"8\" y=\"1\" width=\"1\" height=\"1\" fill=\"#3a7d44\"/>\n    <rect x=\"4\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3a7d44\"/><rect x=\"9\" y=\"2\" width=\"1\" height=\"1\" fill=\"#3a7d44\"/>\n    <rect x=\"3\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3a7d44\"/><rect x=\"10\" y=\"3\" width=\"1\" height=\"1\" fill=\"#3a7d44\"/>\n    <rect x=\"2\" y=\"4\" width=\"3\" height=\"1\" fill=\"#cc1100\"/><rect x=\"9\" y=\"4\" width=\"3\" height=\"1\" fill=\"#cc1100\"/>\n    <rect x=\"1\" y=\"5\" width=\"5\" height=\"3\" fill=\"#cc1100\"/><rect x=\"8\" y=\"5\" width=\"5\" height=\"3\" fill=\"#cc1100\"/>\n    <rect x=\"2\" y=\"8\" width=\"3\" height=\"1\" fill=\"#cc1100\"/><rect x=\"9\" y=\"8\" width=\"3\" height=\"1\" fill=\"#cc1100\"/>\n    <rect x=\"2\" y=\"5\" width=\"1\" height=\"1\" fill=\"#ff5555\"/><rect x=\"9\" y=\"5\" width=\"1\" height=\"1\" fill=\"#ff5555\"/>\n  </g>"
+    },
+    "pacman": {
+      "inline": "<path fill=\"#FFD700\">\n        <animate attributeName=\"d\"\n          values=\"M7,7 L13,4 A6,6 0,1,0 13,10 Z;M7,7 L13,6.8 A6,6 0,1,0 13,7.2 Z;M7,7 L13,4 A6,6 0,1,0 13,10 Z\"\n          dur=\"0.3s\" repeatCount=\"indefinite\"/>\n      </path>"
+    },
+    "ghost": {
+      "inline": "<!-- Top dome -->\n    <rect x=\"4\"  y=\"0\" width=\"6\"  height=\"1\" fill=\"{{color}}\"/>\n    <rect x=\"3\"  y=\"1\" width=\"8\"  height=\"1\" fill=\"{{color}}\"/>\n    <rect x=\"2\"  y=\"2\" width=\"10\" height=\"1\" fill=\"{{color}}\"/>\n    <rect x=\"1\"  y=\"3\" width=\"12\" height=\"1\" fill=\"{{color}}\"/>\n    <!-- Eye-row body (left edge, centre, right edge) -->\n    <rect x=\"1\"  y=\"4\" width=\"1\"  height=\"4\" fill=\"{{color}}\"/>\n    <rect x=\"5\"  y=\"4\" width=\"3\"  height=\"4\" fill=\"{{color}}\"/>\n    <rect x=\"11\" y=\"4\" width=\"2\"  height=\"4\" fill=\"{{color}}\"/>\n    <!-- Main body rows 8-10 -->\n    <rect x=\"1\"  y=\"8\" width=\"12\" height=\"3\" fill=\"{{color}}\"/>\n    <!-- Skirt: 3 feet bases (row 11) -->\n    <rect x=\"1\"  y=\"11\" width=\"3\" height=\"1\" fill=\"{{color}}\"/>\n    <rect x=\"5\"  y=\"11\" width=\"3\" height=\"1\" fill=\"{{color}}\"/>\n    <rect x=\"9\"  y=\"11\" width=\"3\" height=\"1\" fill=\"{{color}}\"/>\n    <!-- Skirt: 3 feet tips (row 12) -->\n    <rect x=\"1\"  y=\"12\" width=\"2\" height=\"1\" fill=\"{{color}}\"/>\n    <rect x=\"5\"  y=\"12\" width=\"2\" height=\"1\" fill=\"{{color}}\"/>\n    <rect x=\"9\"  y=\"12\" width=\"2\" height=\"1\" fill=\"{{color}}\"/>\n    <!-- Left eye white -->\n    <rect x=\"2\" y=\"4\" width=\"3\" height=\"4\" fill=\"white\"/>\n    <!-- Left pupil \u2014 2 when facing left, 4 when facing right -->\n    <rect y=\"6\" width=\"1\" height=\"2\" fill=\"#1a1a1a\">\n      <animate attributeName=\"x\" values=\"{{pupilLeft}}\"\n        keyTimes=\"{{keyTimes}}\" dur=\"{{dur}}s\" repeatCount=\"indefinite\" calcMode=\"discrete\"/>\n    </rect>\n    <!-- Right eye white -->\n    <rect x=\"8\" y=\"4\" width=\"3\" height=\"4\" fill=\"white\"/>\n    <!-- Right pupil \u2014 8 when facing left, 10 when facing right -->\n    <rect y=\"6\" width=\"1\" height=\"2\" fill=\"#1a1a1a\">\n      <animate attributeName=\"x\" values=\"{{pupilRight}}\"\n        keyTimes=\"{{keyTimes}}\" dur=\"{{dur}}s\" repeatCount=\"indefinite\" calcMode=\"discrete\"/>\n    </rect>",
+      "series": {
+        "pupilLeft": {
+          "right": 4,
+          "left": 2,
+          "up": 4,
+          "down": 2
+        },
+        "pupilRight": {
+          "right": 10,
+          "left": 8,
+          "up": 10,
+          "down": 8
+        }
+      }
+    }
+  },
+  "terrain": {
+    "wall": "wall",
+    "floor": "floor"
+  },
+  "collectibles": {
+    "pellet": "dot",
+    "bonus": {
+      "sprite": "cherry",
+      "rate": 0.025
+    }
+  },
+  "figures": {
+    "leader": {
+      "sprite": "pacman",
+      "rotate": true
+    },
+    "followers": [
+      {
+        "sprite": "ghost",
+        "vars": {
+          "color": "#FF0000"
+        }
+      },
+      {
+        "sprite": "ghost",
+        "vars": {
+          "color": "#FFB8FF"
+        }
+      },
+      {
+        "sprite": "ghost",
+        "vars": {
+          "color": "#FFD700"
+        }
+      },
+      {
+        "sprite": "ghost",
+        "vars": {
+          "color": "#29ABE2"
+        }
+      }
+    ],
+    "followerSpacing": 4
+  },
+  "defaultFormation": "train"
+}

@@ -1,0 +1,3 @@
+3:16 error: a sprite's name must be a short name like "zombie-left": letters, digits, - and _, starting and ending with a letter or digit, at most 64 characters (got "tree_")
+4:16 error: a sprite's name must be a short name like "zombie-left": letters, digits, - and _, starting and ending with a letter or digit, at most 64 characters (got "ゾンビ")
+5:49 error: sprite "small-dot": a mirror is drawn at the size of the sprite it mirrors, so scale cannot be set here

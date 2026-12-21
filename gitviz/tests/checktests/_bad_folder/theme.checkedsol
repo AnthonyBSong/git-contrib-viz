@@ -1,0 +1,1 @@
+2:9 error: the theme folder is called "_bad_folder", and its name is the theme's id; rename it to a short name like "zombie-town" (letters, digits, dots and dashes, at most 64 characters)

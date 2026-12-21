@@ -1,0 +1,3 @@
+3:30 error: bonus rate must be a fraction between 0 and 1 (got 2)
+3:53 error: effect steps must be a whole number, 1 or more (got 0)
+3:61 error: effect swap must be a table like {"ghost": "ghost-scared"}

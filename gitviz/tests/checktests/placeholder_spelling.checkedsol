@@ -1,0 +1,1 @@
+9:17 error: bonus: sprite "gem" has {{tint}} in its markup, which only a Figure can fill in, so it cannot be used for bonus

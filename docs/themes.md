@@ -30,12 +30,26 @@ npx git-viz --theme my-theme --formation train
 `themes/example-shapes` in this repository is a complete, dependency-free theme
 built entirely from inline markup — the shortest thing to copy from.
 
+## Writing it in Python instead
+
+You do not have to write `theme.json` by hand. A theme script says the same thing
+in a few lines of Python, starts from Pac-Man so you only write what you change,
+and is checked with messages that name the line:
+
+```bash
+./gitvizc themes/my-theme/theme.py        # writes themes/my-theme/theme.json
+```
+
+[gitviz-dsl/README.md](../gitviz-dsl/README.md) describes the language, and
+`themes/example-shapes/theme.py` is the script the example theme is compiled from.
+This page describes the `theme.json` that comes out.
+
 ## The manifest
 
 ```jsonc
 {
   "schemaVersion": 1,             // required, always 1
-  "id": "my-theme",               // required, the --theme value
+  "id": "my-theme",               // required; the same as the folder's name, which --theme looks up
   "name": "My Theme",             // required, shown in the SVG <title>
   "description": "…",
   "author": "you",
@@ -61,7 +75,8 @@ built entirely from inline markup — the shortest thing to copy from.
     "pellet": "snack",            // required: what sits on every active day
     "bonus": {                    // optional: a rarer treat
       "sprite": "golden_snack",
-      "rate": 0.025               // fraction of active days, 0–1
+      "rate": 0.025,              // fraction of active days, 0–1
+      "effect": { /* optional — see "When the bonus is eaten" */ }
     }
   },
   // "wall", "floor", "pellet" and the bonus "sprite" each take one sprite name,
@@ -120,6 +135,38 @@ more cells than exist, the extras are left out.
 Which cell gets which sprite is random but repeatable: the same calendar and theme
 always draw the same picture.
 
+## When the bonus is eaten
+
+A theme can say what changes for a while after the leader eats a bonus item. In
+Pac-Man terms: eat the cherry, the ghosts turn blue.
+
+```jsonc
+"collectibles": {
+  "pellet": "hotdog",
+  "bonus": {
+    "sprite": "brain",
+    "rate": 0.03,
+    "effect": {
+      "duration": 25,                       // path steps the effect lasts
+      "swap": {                             // drawn as → drawn as, while it lasts
+        "zombie":   "zombie_dazed",
+        "survivor": "survivor_glowing"
+      }
+    }
+  }
+}
+```
+
+For `duration` steps after each bonus, every moving figure — the leader and the
+followers — that would be drawn with a sprite on the left is drawn with the one on
+the right instead. They all change on the same step, and change back together.
+
+`swap` works on sprite names, so a figure with a sprite per direction needs one
+line per direction (`"dog_left": "dog_left_scared"`, `"dog_right": …`). A swapped
+sprite is filled in with the same figure's `vars`, so one "scared" drawing can keep
+each follower's own colour. Eating a second bonus while the first is still active
+simply extends it.
+
 ## Sprites
 
 Each entry in `sprites` gives exactly one source:
@@ -136,8 +183,16 @@ Plus optional modifiers:
 | --- | --- |
 | `flipX`, `flipY` | Mirror the artwork about the cell's centre. Use with `from`. |
 | `scale` | Size multiplier inside the cell. `1` fills it; `0.75` leaves a margin. |
-| `viewBox` | Override the source coordinate box. |
+| `viewBox` | Override the source coordinate box: four numbers, with a width and height above 0. |
 | `series` | Direction-dependent placeholder values — see below. |
+
+A sprite's name becomes part of the ids in the output. Each run of characters
+other than the letters `a`–`z`, digits, `-` and `_` becomes one `-`, and a `-` at
+either end is dropped. Two names that come out the same, like `hero` and `hero!`,
+are refused. A name is at most 64 characters, and a theme may declare up to 500
+sprites. `scale` is at most 100. A sprite may be derived `from` a derived sprite,
+a handful of steps deep: the transforms of a chain add up, and together they may
+be 500 characters long.
 
 ### File sprites versus inline sprites
 
@@ -207,7 +262,7 @@ Sprite markup may contain `{{name}}` tokens:
 | --- | --- |
 | `{{children}}` | Where injected markup goes — most importantly the fade a collectible plays when it is eaten. Sprites without it get wrapped in a `<g>`, which works but gives you less control. |
 | `{{anything}}` | The matching key from the figure's `vars`. |
-| `{{keyTimes}}`, `{{dur}}` | The shared animation timeline, for sprites that animate themselves. |
+| `{{keyTimes}}`, `{{dur}}` | The shared animation timeline, for figures' sprites that animate themselves. |
 | a `series` key | A per-step list built from the figure's heading. |
 
 A **series** is how artwork reacts to its own direction without the renderer knowing
@@ -221,31 +276,167 @@ going:
 }
 ```
 
+A placeholder's name is letters, digits and `_`, and does not start with a digit.
+`children`, `keyTimes` and `dur` are the renderer's own: a var or a series cannot
+be called that. A cell (wall, floor, pellet, bonus) has no vars and no heading, so
+its sprite may hold `{{children}}` and nothing else. Both are checked when the
+theme is read, and so is every name a figure's sprites ask for, in either
+formation and after a bonus too.
+Placeholders are filled in `inline` markup that has no `viewBox`: that markup is
+pasted fresh into every cell. A drawing with a `viewBox`, and every `file`, is
+written once and shared by all the cells that use it, so a `{{name}}` in one is
+left as it is and reported.
+
 An unresolved placeholder is an error naming the sprite and the token, not a silently
-broken drawing.
+broken drawing. So is a value that holds anything but letters, digits, spaces and
+`# . , ; % + - _`, or is longer than 200 characters: it is pasted into artwork that
+has already been cleaned. A series gives a value for each of `right`, `left`, `up`
+and `down`.
+
+Because a value arrives after the cleaning, a placeholder may not stand where a
+value could change what the markup means. It may not touch the name of a function
+(`rotate({{angle}})` is fine, `{{f}}(1)` and `rg{{b}}(…)` are not) or sit between
+the `/` and `*` of a comment mark; an attribute that does either is removed. A
+placeholder in `href` or inside `url(…)` is removed with the reference. What is
+filled in is not read again, so a value cannot complete a placeholder of its
+own: `{{{{a}}}}` filled with `x` is the text `{{x}}`. One sprite may hold 200
+placeholders, `{{children}}` included.
+
+Typed-in markup is pasted once for each figure that shows it, ids included, and a
+`url(#id)` finds the first element with that id. So a gradient or a clip path that
+holds a `{{placeholder}}` shows the first figure's values in every figure. Put the
+placeholder on the shape itself (`fill="{{coat}}"`); a sprite that does otherwise
+gets a warning.
+`{{children}}` stands for markup, so it has to sit between tags, not inside one.
 
 ## What happens to your artwork
 
 Theme artwork is treated as untrusted, because a published SVG runs inside whoever
-embeds it. Before your drawing is used:
+embeds it. The renderer cuts out comments, processing instructions, the
+`DOCTYPE` and any character XML does not allow, then reads the drawing into
+tags, keeps the parts it knows to be harmless, and writes those out again itself:
 
-- `<script>`, `<foreignObject>`, `<iframe>`, `<object>`, `<embed>`, `<audio>` and
-  `<video>` elements are removed, along with any `on*` event handler attributes.
-- References must point inside the document. `href`/`xlink:href`/`url()` targets
-  that are not a `#fragment` are dropped — so no remote images, no tracking pixels,
-  no `javascript:`. Base64 `data:image/*` URIs are allowed.
-- Every `id` is prefixed with the sprite's name, and references to it rewritten, so
-  two sprites that both define `#gradient1` do not steal each other's paint.
-- `<style>` rules are scoped under the sprite's own id. At-rules such as
-  `@keyframes` cannot be scoped this way; they stay global and are reported as a
-  warning. Presentation attributes are the safer choice.
+- Only drawing elements are kept: shapes, groups, text, gradients, patterns, clip
+  paths, masks, markers, filters, `<use>`, `<image>`, `<style>` and the animation
+  elements. Anything else is removed with everything inside it. That covers
+  `<script>`, `<foreignObject>`, HTML, and elements from other namespaces. `<title>`,
+  `<desc>`, `<metadata>` and editor extras such as `sodipodi:namedview` go without
+  a warning. A nested `<svg>` is kept as a plain group. An `<a>` stays where it is
+  and loses its address, so it no longer links anywhere.
+- `on*` event handlers, `xmlns` declarations and attributes from other namespaces
+  (`inkscape:label`, `xml:base`) are removed, the last two without a warning. `xlink:href`,
+  `xml:space` and `xml:lang` stay. `data-*` and `aria-*` attributes are kept as
+  they are. An event handler is reported.
+- An attribute's name has to be spelled the way SVG spells it: `fill`, `viewBox`,
+  `xlink:href`. Opened as a file, a drawing does nothing with `FILL` or `viewbox`,
+  and pasted into a web page it would. Such an attribute is removed without a
+  warning, so that the drawing is the same in both places.
+- A line break or tab inside an attribute's value is written as a space, which is
+  how an XML parser reads it. Path data and lists of numbers mean the same.
+- References must point inside the drawing. `href`/`xlink:href` targets that are
+  not a `#fragment` are dropped, and a `url()` that points anywhere else is
+  replaced by `none` — so no remote images, no tracking pixels, no `javascript:`.
+  Base64 `data:image/*` URIs of PNG, JPEG, GIF and WebP are allowed. An animation
+  may not change `href`, `style` or an event handler.
+- CSS may only call ordinary functions: colours (`rgb()`, `hsl()`, `color-mix()`…),
+  transforms, `url(#fragment)`, `var()`, `calc()` and the math functions, shapes
+  and filter functions, and in selectors `:not()`, `:is()`, `:nth-child()` and the
+  like. An attribute that calls anything else, or uses a backslash escape, is
+  removed. So is a `style` attribute with a rule (`{ }`) inside it. A `/* comment */`
+  in an attribute is cut out.
+- Every `id` is prefixed with the sprite's name, and so is every reference in
+  `href` and `url()`, whether or not the drawing declares the id it names. Two
+  sprites that both define `#gradient1` do not steal each other's paint, and no
+  sprite can point at something outside itself. A selector's `#id` is rewritten
+  when the drawing declares that id. An id has to be a plain name: letters,
+  digits and `_ : . / -`. Any other is removed, and so is a reference to one. One
+  reference cannot be rewritten: an animation that waits for another element by
+  its id (`begin="first.end"`, `begin="button.click"`: any part with a dot that is
+  not a time like `1.5s`). That part of `begin` or `end` is taken out and
+  reported, and when nothing is left the attribute is written as `indefinite`,
+  so the animation does not start. Give it a time instead. A `begin` removed for
+  another reason (`accessKey(…)`, `wallclock(…)`) is written as `indefinite` too.
+- `<style>` rules are scoped under the sprite's own id, the rules inside `@media`
+  and `@supports` included. `:root` and `svg` at the start of a selector mean the
+  sprite. `@keyframes` cannot
+  be scoped this way; it stays global and is reported as a warning. A rule is left
+  out, and the rest of the sheet kept, when it is any other at-rule (`@import`,
+  `@font-face`, `@layer`…), calls a function that is not on the list, has another
+  rule nested inside it, has selectors longer than 16 KB, or has a selector that
+  is empty, starts with `>`, `+` or `~`, or holds a comma inside quoted text
+  (`[fill="rgb(255, 0, 0)"]`). The
+  whole `<style>` block is removed when it cannot be read rule by rule: a
+  backslash escape, a `{{placeholder}}`, quoted text that holds a brace or is left
+  open, a bracket that is left open or holds a brace, or a `url()` written in a
+  way that cannot be read. So is one in typed-in `inline` markup that has no
+  `viewBox`: that artwork is pasted into every cell, with nothing to scope its
+  rules to. Presentation attributes are the safer choice. A rule that counts
+  elements (`:nth-child`, `:first-child` and the like) is kept and reported: a
+  sprite is drawn through `<use>`, which leaves `<style>`, `<defs>` and gradients
+  out of the count, so it may pick other elements than in the file.
 - Tags are balanced: stray closing tags are dropped and unclosed elements closed.
-- Files must be `.svg`, must live inside the theme directory, and are capped at
-  4 MB each. Total artwork over 512 KB earns a warning, because a README has to
-  serve it.
+  A tag that is not well-formed XML (an attribute without quotes, or a no-break
+  space where a space belongs) is not a tag: it comes out as text, which draws
+  nothing. Elements may be nested 100 deep; a drawing that goes deeper is refused.
+- A `viewBox` on the file's `<svg>` is used when it is four plain numbers with a
+  width and height above 0. Otherwise the file's `width` and `height` are used,
+  as plain numbers or in `px`, `pt`, `pc`, `mm`, `cm` or `in`, and the unread
+  `viewBox` is reported. A file with neither is read as one cell wide and high,
+  and says so: a size in `%` or `em` says nothing about the drawing's own
+  numbers. Entities declared in a `DOCTYPE` are not filled in.
+- What the file's `<svg>` tag sets for the whole drawing (`fill="none"
+  stroke="currentColor"` on an icon, a `class`, an `id`, a `style`, a font) is
+  kept on a `<g>` around the drawing, cleaned like any other tag. A style rule
+  written as `:root > path` or `svg > path` no longer matches such a drawing,
+  because the group is in between. A `transform` on the `<svg>` tag is left out
+  and reported: there it turns the picture about its middle, and on a group it
+  would turn it about the corner, out of its cell. Put it on a `<g>` of your own.
+  A transform the tag gets from its `style` or from a style rule is not caught
+  this way, and does carry the drawing out of its cell. A background set there is
+  not drawn, and is reported: put a `<rect>` behind the drawing. Where the tag
+  sets a property as an attribute (`fill="red"`) and a style rule on `svg` or
+  `:root` sets it too, the attribute now wins. A root written under a prefix
+  (`<svg:svg>`) is a tag of another name, and is removed with its drawing.
+- An `<svg>` inside the drawing is written as a plain group: its drawing stays,
+  and its own `x`, `y`, size and `viewBox` are not applied, which is reported.
+- Files must be `.svg`, must hold an `<svg>` element, must live inside the theme
+  directory, and are capped at 4 MB each and 8 MB together, where a file that two
+  sprites name counts twice. Renaming makes ids and selectors longer, so there is
+  a second cap on what is left after cleaning: 16 MB for one drawing, and for all
+  of a theme's drawings together. A file, or `theme.json` itself, that is a link to
+  somewhere outside the theme directory is refused. Breaking any of these stops
+  the run with an error. Total artwork over 512 KB earns a warning, because a
+  README has to serve it.
+- Typed-in `inline` markup with no `viewBox` is written into every cell that shows
+  it, so it is capped at 64 KB, measured after its ids are renamed. A bigger
+  drawing belongs in a file, which is written once.
+- `theme.json` is capped at 8 MB, and the finished SVG at 32 MB as a file. A theme
+  that asks for more is refused.
 
-Anything changed or refused is reported — the CLI prints it, and the Action logs it
-as a workflow warning. A run that produces warnings still produces an SVG.
+The cleaner makes artwork safe to embed. It does not make it cheap to draw: a
+drawing can still be slow in a browser, for instance through `<use>` elements or
+markers that repeat one another many times over. Open a theme's preview before
+you publish with it.
+
+Text from `theme.json` gets the same care, and is checked when the theme is
+loaded. The `id` is at most 64 characters. In the ids of the artwork it is written
+with `theme-` in front when it starts with a digit. The `name` is one line of
+plain text.
+There are at most 100 followers, and no size, gap, spacing or weight is above
+10000. A background colour must be `#rgb`,
+`#rrggbb` (with or without alpha) or a colour word. A `viewBox` must be four
+numbers. A value filled into a `{{placeholder}}` may hold letters and digits of
+any alphabet, spaces and `# . , ; % + - _`, which covers colours, numbers, lists
+of numbers and words; write a colour as `#ff0000` or `red`, not `rgb(255, 0, 0)`.
+
+What the cleaner changes in a drawing is reported as a warning that names the
+sprite, apart from the removals marked above as made without one. The CLI prints
+warnings, and the Action logs them as workflow warnings. For each sprite the
+first three of a kind are listed, up to 20 in all and 300 characters each, and
+the rest are counted. A
+run that produces warnings still
+produces an SVG. A file that breaks a file rule, and text from `theme.json` that
+breaks a rule above, is an error instead, and nothing is drawn.
 
 ## Validation
 
@@ -259,8 +450,10 @@ sprite "snacks" (declared: snack, hero_right, hero_left)
 Checked: the schema version, a usable `id` and `name`, that every sprite reference
 resolves, that exactly one source is given per sprite, that `from` chains do not
 loop, that rates are fractions and sizes are positive, that each entry in a mix has
-a `weight` or a `count` but not both, and that file paths stay inside the theme
-directory.
+a `weight` or a `count` but not both, that a bonus effect has a duration and swaps
+only declared sprites, that background colours are colours, that every `vars` and
+`series` value is one a placeholder may be filled with, and that file paths stay
+inside the theme directory.
 
 ## A marketplace, later
 

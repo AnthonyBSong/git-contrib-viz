@@ -140,7 +140,19 @@ export interface CollectiblesSpec {
     sprite: SpriteMix;
     /** Fraction of active days promoted to a bonus, 0–1. */
     rate: number;
+    /** What changes for a while after the leader eats one. */
+    effect?: BonusEffect;
   };
+}
+
+/**
+ * What eating the bonus does: for `duration` path steps afterwards, every moving
+ * figure drawn with a sprite named on the left of `swap` is drawn with the one on
+ * the right instead. Pac-Man's ghosts turning blue is `{ "ghost": "ghost_scared" }`.
+ */
+export interface BonusEffect {
+  duration: number;
+  swap: Record<string, string>;
 }
 
 /** Sprites for the non-collectible cells. */
@@ -234,7 +246,7 @@ export interface Theme {
   terrain: { wall?: SpriteVariant[]; floor?: SpriteVariant[] };
   collectibles: {
     pellet: SpriteVariant[];
-    bonus?: { sprite: SpriteVariant[]; rate: number };
+    bonus?: { sprite: SpriteVariant[]; rate: number; effect?: BonusEffect };
   };
   leader: ResolvedFigure;
   followers: ResolvedFigure[];

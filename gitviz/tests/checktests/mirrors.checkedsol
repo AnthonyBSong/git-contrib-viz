@@ -1,0 +1,4 @@
+3:33 error: sprite "itself" mirrors itself (itself -> itself)
+4:28 error: sprite "a" mirrors itself (a -> b -> a)
+5:28 error: sprite "b" mirrors itself (b -> a -> b)
+6:37 error: sprite "of-nothing": mirror: there is no sprite called "nothing". Did you mean "of-nothing"? Sprites you can use: itself, a, b, of-nothing, of-pacman, wall, floor, dot, cherry, pacman, ghost

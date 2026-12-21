@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "id": "zombie-town",
+  "name": "Zombie Town",
+  "description": "A survivor eats hotdogs through town with zombies close behind.",
+  "background": {
+    "dark": "#0d1117",
+    "light": "#ffffff"
+  },
+  "sprites": {
+    "floor": {
+      "inline": "<rect x=\"2\" y=\"2\" width=\"10\" height=\"10\" rx=\"2\" fill=\"#161b22\"/>"
+    },
+    "hotdog": {
+      "file": "sprites/hotdog.svg",
+      "scale": 0.8
+    },
+    "medkit": {
+      "file": "sprites/medkit.svg"
+    },
+    "grass": {
+      "file": "sprites/grass.svg"
+    },
+    "bush": {
+      "file": "sprites/bush.svg"
+    },
+    "minivan": {
+      "file": "sprites/minivan.svg"
+    },
+    "wrecked-car": {
+      "file": "sprites/wrecked-car.svg"
+    },
+    "survivor-right": {
+      "file": "sprites/survivor.svg"
+    },
+    "survivor-left": {
+      "from": "survivor-right",
+      "flipX": true
+    },
+    "zombie-right": {
+      "file": "sprites/zombie.svg"
+    },
+    "zombie-left": {
+      "from": "zombie-right",
+      "flipX": true
+    },
+    "zombie-scared-right": {
+      "file": "sprites/zombie-scared.svg"
+    },
+    "zombie-scared-left": {
+      "from": "zombie-scared-right",
+      "flipX": true
+    }
+  },
+  "terrain": {
+    "wall": [
+      {
+        "sprite": "grass",
+        "weight": 7
+      },
+      {
+        "sprite": "bush",
+        "weight": 3
+      },
+      {
+        "sprite": "minivan",
+        "count": 3
+      },
+      {
+        "sprite": "wrecked-car",
+        "count": 1
+      }
+    ],
+    "floor": "floor"
+  },
+  "collectibles": {
+    "pellet": "hotdog",
+    "bonus": {
+      "sprite": "medkit",
+      "rate": 0.03,
+      "effect": {
+        "duration": 25,
+        "swap": {
+          "zombie-right": "zombie-scared-right",
+          "zombie-left": "zombie-scared-left"
+        }
+      }
+    }
+  },
+  "figures": {
+    "leader": {
+      "sprites": {
+        "right": "survivor-right",
+        "left": "survivor-left",
+        "up": "survivor-right",
+        "down": "survivor-left"
+      }
+    },
+    "followers": [
+      {
+        "sprites": {
+          "right": "zombie-right",
+          "left": "zombie-left",
+          "up": "zombie-right",
+          "down": "zombie-left"
+        }
+      },
+      {
+        "sprites": {
+          "right": "zombie-right",
+          "left": "zombie-left",
+          "up": "zombie-right",
+          "down": "zombie-left"
+        }
+      },
+      {
+        "sprites": {
+          "right": "zombie-right",
+          "left": "zombie-left",
+          "up": "zombie-right",
+          "down": "zombie-left"
+        }
+      }
+    ],
+    "followerSpacing": 4
+  },
+  "defaultFormation": "train"
+}

@@ -1,0 +1,1 @@
+3:28 error: sprite "blob": svg takes the drawing without its <svg> wrapper; put a whole SVG document in a file and use file=

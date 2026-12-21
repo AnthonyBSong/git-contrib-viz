@@ -1,0 +1,2 @@
+2:32 error: background dark must be a colour like "#0d1117" or "black" (got "0d1117")
+2:48 error: background light must be a colour like "#0d1117" or "black" (got "#12345")

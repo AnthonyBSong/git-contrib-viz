@@ -26,6 +26,9 @@ const MAX_SPRITE_BYTES = 4 * 1024 * 1024;
 /** Total artwork size that earns a warning — a README has to serve this. */
 const SPRITE_BUDGET_WARN_BYTES = 512 * 1024;
 
+/** Total artwork size that is refused. A file named by two sprites is read, cleaned and written twice, and counts twice. */
+const MAX_THEME_BYTES = 8 * 1024 * 1024;
+
 interface BuiltinTheme {
   manifest: ThemeManifest;
   /** Artwork directory under `assets/`, for themes whose sprites are files. */
@@ -62,8 +65,9 @@ export function builtinThemeIds(): string[] {
  * Every theme available to `loadTheme`: the ones installed on the search path
  * first, since those shadow a built-in of the same id, then the built-ins.
  *
- * A directory is only reported if its manifest parses and declares an id, so a
- * half-written theme shows up as a warning rather than as a listing entry.
+ * An installed theme is listed under its folder's name, which is what
+ * `loadTheme` finds it by. A folder whose manifest cannot be read is left out
+ * with a warning, and one whose manifest says another id is listed with one.
  */
 export function discoverThemes(options: LoadThemeOptions = {}): ThemeSummary[] {
   const cwd = options.cwd ?? process.cwd();
@@ -82,15 +86,17 @@ export function discoverThemes(options: LoadThemeOptions = {}): ThemeSummary[] {
       const dir = path.join(root, entry.name);
       if (!isThemeDirectory(dir)) continue;
       try {
-        const manifest = JSON.parse(
-          fs.readFileSync(path.join(dir, MANIFEST_FILENAME), "utf8")
-        ) as ThemeManifest;
-        if (typeof manifest.id !== "string" || manifest.id === "" || seen.has(manifest.id)) continue;
-        seen.add(manifest.id);
+        const manifest = readManifest(dir);
+        const id = entry.name;
+        if (seen.has(id)) continue;
+        if (manifest.id !== id) {
+          options.report?.warnings.push(`${dir}: its theme.json gives another id, but a theme is found by its folder's name, "${id}"`);
+        }
+        seen.add(id);
         found.push({
-          id: manifest.id,
-          name: typeof manifest.name === "string" ? manifest.name : manifest.id,
-          description: manifest.description,
+          id,
+          name: typeof manifest.name === "string" ? manifest.name : id,
+          description: typeof manifest.description === "string" ? manifest.description : undefined,
           source: dir,
         });
       } catch (err) {
@@ -143,7 +149,7 @@ export function loadTheme(spec: string, options: LoadThemeOptions = {}): Theme {
     if (isThemeDirectory(dir)) return loadThemeFromDirectory(dir, options.report);
   }
 
-  const builtin = BUILTINS[trimmed];
+  const builtin = Object.prototype.hasOwnProperty.call(BUILTINS, trimmed) ? BUILTINS[trimmed] : undefined;
   if (!builtin) {
     throw new Error(
       `unknown theme "${trimmed}". Built-in themes: ${builtinThemeIds().join(", ")}. ` +
@@ -173,12 +179,26 @@ function isThemeDirectory(dir: string): boolean {
   }
 }
 
+/**
+ * The real location of a file in a theme folder, with every link followed.
+ * Throws when a link leads out of the folder: a theme is data from a stranger,
+ * and a link is how it would point the renderer at somebody's private files.
+ */
+function realPathInside(dir: string, file: string, what: string): string {
+  const root = fs.realpathSync(dir);
+  const real = fs.realpathSync(file);
+  if (!real.startsWith(root + path.sep)) {
+    throw new Error(`${what} is a link that leads out of the theme directory`);
+  }
+  return real;
+}
+
 /** Loads a theme from a directory containing `theme.json` and its artwork. */
 export function loadThemeFromDirectory(dir: string, report?: SanitizeReport): Theme {
   const manifestPath = path.join(dir, MANIFEST_FILENAME);
   let manifest: ThemeManifest;
   try {
-    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as ThemeManifest;
+    manifest = readManifest(dir);
   } catch (err) {
     throw new Error(`could not read ${manifestPath}: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -187,6 +207,15 @@ export function loadThemeFromDirectory(dir: string, report?: SanitizeReport): Th
     loader: createDirectoryLoader(dir, report),
     report,
   });
+}
+
+/** Reads a theme folder's theme.json. A byte-order mark in front of it, which some editors write, is skipped. */
+function readManifest(dir: string): ThemeManifest {
+  const file = realPathInside(dir, path.join(dir, MANIFEST_FILENAME), MANIFEST_FILENAME);
+  if (fs.statSync(file).size > MAX_THEME_BYTES) throw new Error(`it is over ${formatBytes(MAX_THEME_BYTES)}`);
+  const manifest = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("it must hold a table, written in { }");
+  return manifest as ThemeManifest;
 }
 
 function loadBuiltinTheme(builtin: BuiltinTheme, report?: SanitizeReport): Theme {
@@ -234,6 +263,7 @@ export function createDirectoryLoader(dir: string, report?: SanitizeReport): Spr
         throw new Error(`sprite file "${relativePath}" not found in ${root}`);
       }
       if (!stat.isFile()) throw new Error(`sprite file "${relativePath}" is not a file`);
+      const real = realPathInside(root, resolved, `sprite file "${relativePath}"`);
       if (stat.size > MAX_SPRITE_BYTES) {
         throw new Error(
           `sprite file "${relativePath}" is ${formatBytes(stat.size)}, over the ` +
@@ -241,14 +271,19 @@ export function createDirectoryLoader(dir: string, report?: SanitizeReport): Spr
         );
       }
 
+      // Said once, when the total first goes over.
+      const before = totalBytes;
       totalBytes += stat.size;
-      if (totalBytes > SPRITE_BUDGET_WARN_BYTES) {
+      if (totalBytes > MAX_THEME_BYTES) {
+        throw new Error(`the theme's sprite files come to more than ${formatBytes(MAX_THEME_BYTES)} in all`);
+      }
+      if (before <= SPRITE_BUDGET_WARN_BYTES && totalBytes > SPRITE_BUDGET_WARN_BYTES) {
         report?.warnings.push(
-          `theme artwork totals ${formatBytes(totalBytes)}; the generated SVG will be large`
+          `theme artwork is over ${formatBytes(SPRITE_BUDGET_WARN_BYTES)}; the generated SVG will be large`
         );
       }
 
-      return fs.readFileSync(resolved, "utf8");
+      return fs.readFileSync(real, "utf8");
     },
   };
 }

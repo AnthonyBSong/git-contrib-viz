@@ -1,0 +1,2 @@
+7:56 error: effect swap: there is no sprite called "zombi-left". Did you mean "zombie-left"? Sprites you can use: zombie-right, zombie-left, scared, wall, floor, dot, cherry, pacman, ghost
+7:56 error: effect swap "zombie-left": there is no sprite called "scarred". Did you mean "scared"? Sprites you can use: zombie-right, zombie-left, scared, wall, floor, dot, cherry, pacman, ghost

@@ -1,0 +1,6 @@
+2:29 error: layout cell_size must be a number above 0, at most 10000 (got 10000.5)
+2:47 error: layout cell_gap must be a number from 0 to 10000 (got 20000)
+2:79 error: layout step_duration must be a number above 0, at most 10000 (got 10001)
+4:68 error: sprite "blob": scale must be a number above 0, at most 100 (got 101)
+6:32 error: walls: Pick("blob") weight must be a number above 0, at most 10000 (got 20000)
+7:22 error: follower_spacing must be a whole number from 1 to 10000 (got 10001)

@@ -1,0 +1,8 @@
+3:11 error: walls needs at least one sprite without a count, to fill the remaining cells
+3:41 error: walls: Pick("tile") has both weight and count; weight is a share of the cells, count is an exact number, so keep one
+4:11 error: floor needs at least one sprite without a count, to fill the remaining cells
+5:12 error: pellet must be a sprite name, or a list of sprite names and Pick(...)
+6:17 error: bonus must list sprite names and Pick(...) (found 5)
+6:46 error: bonus: Pick("tile") weight must be a number above 0, at most 10000 (got 0)
+6:69 error: bonus: Pick("tile") count must be a whole number, 0 or more (got 1.5)
+6:94 error: bonus: Pick("tile") count must be a whole number, 0 or more (got -1)

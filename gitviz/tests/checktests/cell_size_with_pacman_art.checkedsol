@@ -1,0 +1,1 @@
+4:29 error: cell_size is 20, but the theme still uses Pac-Man's own sprites (wall, floor, cherry, pacman, ghost), which are drawn for a 14-unit cell. Keep cell_size=14, or replace those sprites

@@ -1,0 +1,3 @@
+7:29 error: sprite "blob": file "art/art/art/art/art/art/art/art/art/art/art/art/art/art/art/art/art/art/art/art…" is a path of more than 1024 characters
+8:29 error: sprite "spot": file "/somewhere/else/spot.svg" must be a path inside the theme folder, not an absolute one
+9:29 error: sprite "note": file "notes.txt" must be an .svg file

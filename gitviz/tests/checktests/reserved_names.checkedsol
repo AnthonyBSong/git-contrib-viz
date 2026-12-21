@@ -1,0 +1,3 @@
+8:23 error: sprite "walker": series "dur": the renderer fills in {{dur}} itself, so a series cannot be called that
+11:34 error: leader vars "keyTimes": the renderer fills in {{keyTimes}} itself, so a var cannot be called that
+11:34 error: leader vars "children": the renderer fills in {{children}} itself, so a var cannot be called that

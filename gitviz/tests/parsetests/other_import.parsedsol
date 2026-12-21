@@ -1,0 +1,1 @@
+1:1 error: a theme script holds "from gitviz_dsl import ..." and one "theme = Theme(...)", nothing else

@@ -1,0 +1,1 @@
+10:12 error: leader: sprite "eye-blank" has {{pupil}} in its markup; give the figure vars for it, like vars={"pupil": "..."}

@@ -1,0 +1,2 @@
+3:12 error: pellet: there is no sprite called "hotdgo". Did you mean "hotdog"? Sprites you can use: hotdog, wall, floor, dot, cherry, pacman, ghost
+4:11 error: walls: there is no sprite called "nothing-like-it". Sprites you can use: hotdog, wall, floor, dot, cherry, pacman, ghost

@@ -7,3 +7,7 @@ packages/*/dist/
 *.key
 *.p12
 *.pfx
+
+# Python
+__pycache__/
+*.pyc

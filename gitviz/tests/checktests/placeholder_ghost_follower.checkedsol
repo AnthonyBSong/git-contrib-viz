@@ -1,0 +1,1 @@
+4:9 error: followers[0]: sprite "ghost" has {{color}} in its markup; give the figure vars for it, like vars={"color": "..."}

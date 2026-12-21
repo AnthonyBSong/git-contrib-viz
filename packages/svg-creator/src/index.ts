@@ -34,6 +34,9 @@ const DIR_ANGLE: Record<Direction, number> = {
   up: 270,
 };
 
+/** No drawing is longer than this. A small theme can ask for a very large one: big typed-in sprites in every cell, long lists filled into each. */
+const MAX_SVG_LENGTH = 32 * 1024 * 1024;
+
 export interface SvgOptions {
   /**
    * `single` draws the leader alone; `train` adds the theme's followers trailing
@@ -78,6 +81,19 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
     return found;
   };
 
+  // Every piece of the drawing is counted as it is made, so one that is too large stops early.
+  let length = 0;
+  const counted = (piece: string): string => {
+    length += Buffer.byteLength(piece); // as the file will hold it: a letter outside Latin takes two or three bytes
+    if (length > MAX_SVG_LENGTH) {
+      throw new Error(
+        `theme "${theme.id}" makes a drawing of more than ${MAX_SVG_LENGTH / (1024 * 1024)} MB: ` +
+          `use smaller sprites, and put large typed-in ones in files`
+      );
+    }
+    return piece;
+  };
+
   // ── Eat-time lookup: "col,row" → step index ──
   const eatTime = new Map<string, number>();
   grid.path.forEach((s, i) => {
@@ -108,7 +124,7 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
       const arrival = eatTime.get(`${cell.col},${cell.row}`);
       let eatAnim = "";
       if (arrival !== undefined) {
-        const t0 = Math.max(0.0001, arrival / Math.max(1, n - 1));
+        const t0 = Math.min(Math.max(0.0001, arrival / Math.max(1, n - 1)), 0.9998); // below t1, or a browser drops the fade
         const t1 = Math.min(t0 + 0.005, 0.9999);
         eatAnim = `<animate attributeName="opacity" values="1;1;0;0"
             keyTimes="0;${t0.toFixed(4)};${t1.toFixed(4)};1"
@@ -117,22 +133,32 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
 
       const x = padding + cell.col * step;
       const y = padding + cell.row * step;
-      drawn[type].push(placeSprite(sprite(names[i]), x, y, { children: eatAnim }));
+      drawn[type].push(counted(placeSprite(sprite(names[i]), x, y, { children: eatAnim })));
+    });
+  }
+
+  // ── Bonus effect: the steps that fall inside the window after a bonus is eaten ──
+  const effect = theme.collectibles.bonus?.effect;
+  const boosted = grid.path.map(() => false);
+  if (effect) {
+    grid.path.forEach((s, i) => {
+      if (grid.cells[s.col][s.row].cellType !== "bonus") return;
+      for (let k = i; k < i + effect.duration && k < n; k++) boosted[k] = true;
     });
   }
 
   // ── Figures ──
-  const context = { grid, theme, sprite, keyTimes, totalDuration, step, padding, cellSize };
-  const leader = renderFigure(theme.leader, context);
+  const context = {
+    grid, theme, sprite, keyTimes, totalDuration, step, padding, cellSize,
+    boosted, swap: effect?.swap ?? {},
+  };
+  const leader = counted(renderFigure(theme.leader, context));
   const followers =
-    formation === "train" ? theme.followers.map((f) => renderFigure(f, context)) : [];
+    formation === "train" ? theme.followers.map((f) => counted(renderFigure(f, context))) : [];
 
-  const defs = collectDefs(theme, used);
+  const defs = counted(collectDefs(theme, used));
 
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg"${defs ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : ""}
-     viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
-  <title>${escapeText(title)}</title>
+  const content = `  <title>${escapeText(title)}</title>
   <rect width="${width}" height="${height}" fill="${bg}" rx="6"/>
 ${defs}
   <!-- Walls (inactive, no active neighbors) -->
@@ -150,6 +176,13 @@ ${defs}
   <!-- Leader -->
   ${leader}
 </svg>`;
+
+  // Artwork may write its references as xlink:href, which only reads as XML when the prefix is declared.
+  const xlink = content.includes("xlink:href") ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : "";
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"${xlink}
+     viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
+${content}`;
 }
 
 /**
@@ -162,7 +195,8 @@ function dealSprites(mix: SpriteVariant[], total: number): string[] {
   const names: string[] = [];
 
   for (const variant of mix) {
-    for (let i = 0; i < (variant.count ?? 0); i++) names.push(variant.sprite);
+    const count = Math.min(variant.count ?? 0, total);
+    for (let i = 0; i < count; i++) names.push(variant.sprite);
   }
 
   const weighted = mix.filter((variant) => variant.count === undefined);
@@ -207,6 +241,10 @@ interface FigureContext {
   step: number;
   padding: number;
   cellSize: number;
+  /** Per path step: is a bonus effect active? */
+  boosted: boolean[];
+  /** While boosted, a figure drawn with a key here is drawn with its value instead. */
+  swap: Record<string, string>;
 }
 
 /**
@@ -258,7 +296,8 @@ function renderFigure(figure: ResolvedFigure, context: FigureContext): string {
  * A figure whose four directions resolve to one sprite — anything that rotates, or
  * ignores its heading — is drawn once. A figure with distinct poses draws each one
  * and cross-fades between them on the step clock, since swapping artwork is not
- * something a transform can express.
+ * something a transform can express. A bonus effect is just more poses: while it
+ * is active the figure shows its swapped sprite instead.
  */
 function renderPoses(
   figure: ResolvedFigure,
@@ -266,8 +305,12 @@ function renderPoses(
   context: FigureContext,
   spriteContext: { vars: Record<string, string>; series: (table: DirectionSeries) => string }
 ): string {
-  const { keyTimes, totalDuration } = context;
-  const perStep = headings.map((d) => figure.sprites[d]);
+  const { keyTimes, totalDuration, boosted, swap } = context;
+  // Every figure changes on the same step — the one the leader eats the bonus on.
+  const perStep = headings.map((d, i) => {
+    const name = figure.sprites[d];
+    return boosted[i] ? swap[name] ?? name : name;
+  });
   const distinct = [...new Set(perStep)];
 
   if (distinct.length === 1) {

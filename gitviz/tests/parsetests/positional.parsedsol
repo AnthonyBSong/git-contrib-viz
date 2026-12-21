@@ -1,0 +1,10 @@
+Theme @2:9
+  name: "By Position"
+  description: "Named by position"
+  sprites:
+    Sprite @2:60
+      name: "a"
+      file: "a.svg"
+    Pick @2:82
+      sprite: "a"
+      weight: 2

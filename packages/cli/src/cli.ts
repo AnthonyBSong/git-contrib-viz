@@ -64,7 +64,7 @@ async function main(argv: string[]): Promise<number> {
 
   const quiet = flags.quiet === true;
   const log = (message: string) => {
-    if (!quiet) process.stderr.write(`${message}\n`);
+    if (!quiet) process.stderr.write(`${plain(message)}\n`);
   };
 
   const outPath = stringFlag(flags.out) ?? process.env.OUTPUT_PATH ?? "dist/pacman.svg";
@@ -83,7 +83,7 @@ async function main(argv: string[]): Promise<number> {
   fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
   fs.writeFileSync(outPath, result.svg, "utf8");
 
-  for (const warning of result.warnings) process.stderr.write(`warning: ${warning}\n`);
+  for (const warning of result.warnings) process.stderr.write(`warning: ${plain(warning)}\n`);
 
   const counts = summarizeGrid(result.grid);
   log(
@@ -95,6 +95,11 @@ async function main(argv: string[]): Promise<number> {
   return 0;
 }
 
+/** A theme's own words, without the characters that would move the terminal's cursor or recolour it. */
+function plain(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+}
+
 function printThemes(themePaths?: string[]): void {
   const report = { warnings: [] };
   const themes = discoverThemes({ searchPaths: themePaths, report });
@@ -102,10 +107,11 @@ function printThemes(themePaths?: string[]): void {
 
   for (const theme of themes) {
     const origin = theme.source === "built-in" ? "built-in" : theme.source;
-    process.stdout.write(`  ${theme.id.padEnd(width)}  ${theme.name}${theme.description ? ` — ${theme.description}` : ""}\n`);
-    process.stdout.write(`  ${" ".repeat(width)}  ${origin}\n`);
+    const about = `${theme.name}${theme.description ? ` — ${theme.description}` : ""}`;
+    process.stdout.write(`  ${plain(theme.id).padEnd(width)}  ${plain(about)}\n`);
+    process.stdout.write(`  ${" ".repeat(width)}  ${plain(origin)}\n`);
   }
-  for (const warning of report.warnings) process.stderr.write(`warning: ${warning}\n`);
+  for (const warning of report.warnings) process.stderr.write(`warning: ${plain(warning)}\n`);
   process.stdout.write(
     "\nUse a theme with --theme <id>, or --theme <directory containing theme.json>.\n" +
       "Installed themes are found in ./themes, any --theme-path directory, or GIT_VIZ_THEME_PATH.\n"
@@ -142,7 +148,7 @@ main(process.argv.slice(2))
   .then((code) => process.exit(code))
   .catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`git-viz: ${message}\n`);
+    process.stderr.write(`git-viz: ${plain(message)}\n`);
     if (err instanceof UsageError) process.stderr.write(`\nRun git-viz --help for usage.\n`);
     process.exit(1);
   });

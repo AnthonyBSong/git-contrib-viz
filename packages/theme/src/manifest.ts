@@ -19,8 +19,8 @@ import type {
   Theme,
   ThemeManifest,
 } from "./types";
-import { resolveSprites, type SpriteLoader } from "./sprite";
-import type { SanitizeReport } from "./svg-asset";
+import { FILLED, RESERVED, resolveSprites, valueProblem, type SpriteLoader } from "./sprite";
+import { isXmlText, type SanitizeReport } from "./svg-asset";
 
 export const DEFAULT_LAYOUT = {
   cellSize: 14,
@@ -36,7 +36,19 @@ export const DEFAULT_BACKGROUND: Record<ColorScheme, string> = {
 
 const DEFAULT_FOLLOWER_SPACING = 4;
 
+/** A theme's id is written into every id of its artwork, so it is kept short. */
+const LONGEST_ID = 64;
+
+/** More figures than this is not a train any more, and each one is drawn on every step. */
+const MOST_FOLLOWERS = 100;
+
+/** No size, gap, spacing or weight is larger than this. It keeps every number that is worked out from them finite. */
+const LARGEST_NUMBER = 10000;
+
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
+
+/** A colour the page background may be: `#rgb`, `#rrggbb` (with or without alpha), or a colour word. */
+const COLOUR_PATTERN = /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|[a-z]+)$/i;
 
 export interface ResolveThemeOptions {
   /** Where the manifest came from, for error messages: a directory or `built-in`. */
@@ -55,17 +67,29 @@ export interface ResolveThemeOptions {
 export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptions): Theme {
   const { source } = options;
   const fail = (message: string): never => {
-    throw new Error(`theme ${manifest?.id ? `"${manifest.id}" ` : ""}(${source}): ${message}`);
+    const id = typeof manifest?.id === "string" && manifest.id ? `"${manifest.id.slice(0, LONGEST_ID)}" ` : "";
+    throw new Error(`theme ${id}(${source}): ${message}`);
   };
 
   if (!manifest || typeof manifest !== "object") fail("manifest is not an object");
+  for (const field of ["layout", "sprites", "terrain", "collectibles", "figures"] as const) {
+    const value = manifest[field];
+    if (value !== undefined && (!value || typeof value !== "object" || Array.isArray(value))) {
+      fail(`"${field}" must be a table, written in { }`);
+    }
+  }
   if (manifest.schemaVersion !== 1) {
     fail(`unsupported schemaVersion ${JSON.stringify(manifest.schemaVersion)} (expected 1)`);
   }
-  if (typeof manifest.id !== "string" || !ID_PATTERN.test(manifest.id)) {
-    fail(`"id" must be a name like "doggie-kit" (got ${JSON.stringify(manifest.id)})`);
+  if (typeof manifest.id !== "string" || !ID_PATTERN.test(manifest.id) || manifest.id.length > LONGEST_ID) {
+    const got = typeof manifest.id === "string" ? JSON.stringify(manifest.id.slice(0, 80)) : typeof manifest.id;
+    fail(`"id" must be a name like "doggie-kit", at most ${LONGEST_ID} characters (got ${got})`);
   }
   if (typeof manifest.name !== "string" || manifest.name.trim() === "") fail(`"name" is required`);
+  // The name is printed in logs and written into the SVG's title.
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(manifest.name) || !isXmlText(manifest.name)) {
+    fail(`"name" must be one line of plain text`);
+  }
 
   const layout = {
     cellSize: positive(manifest.layout?.cellSize, DEFAULT_LAYOUT.cellSize, "layout.cellSize", fail),
@@ -78,6 +102,18 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
       fail
     ),
   };
+
+  // The colour is written into the SVG as it is, so it has to be nothing but a colour.
+  const given = manifest.background;
+  if (given !== undefined && (!given || typeof given !== "object" || Array.isArray(given))) {
+    fail(`"background" must be like { "dark": "#0d1117", "light": "#ffffff" }`);
+  }
+  const background = { ...DEFAULT_BACKGROUND, ...given };
+  for (const scheme of ["dark", "light"] as const) {
+    if (typeof background[scheme] !== "string" || !COLOUR_PATTERN.test(background[scheme])) {
+      fail(`background.${scheme} must be a colour like "#0d1117" or "black" (got ${JSON.stringify(background[scheme])})`);
+    }
+  }
 
   if (!manifest.sprites || typeof manifest.sprites !== "object" || Object.keys(manifest.sprites).length === 0) {
     fail(`"sprites" must declare at least one sprite`);
@@ -97,7 +133,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
   try {
     sprites = resolveSprites(manifest.sprites, {
       cellSize: layout.cellSize,
-      idPrefix: manifest.id.replace(/[^a-zA-Z0-9_-]+/g, "-"),
+      idPrefix: idPrefix(manifest.id),
       loader,
       report: options.report,
     });
@@ -113,6 +149,14 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     return name as string;
   };
 
+  // A cell has no vars and no heading: it fills in only {{children}}. Said when the theme is read, on every calendar.
+  const cellSprite = (name: unknown, field: string): string => {
+    const found = requireSprite(name, field);
+    const token = sprites[found].kind === "inline" ? sprites[found].markup.match(FILLED)?.[0] : undefined;
+    if (token) fail(`${field}: sprite "${found}" holds ${token}, which only a figure fills in; a cell fills in only {{children}}`);
+    return found;
+  };
+
   // A mix is one sprite name or a list of variants; either way it becomes a list.
   const resolveMix = (value: SpriteMix, field: string): SpriteVariant[] => {
     const isList = Array.isArray(value);
@@ -121,10 +165,10 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
 
     const mix = entries.map((entry, i): SpriteVariant => {
       const at = isList ? `${field}[${i}]` : field;
-      if (typeof entry === "string") return { sprite: requireSprite(entry, at), weight: 1 };
+      if (typeof entry === "string") return { sprite: cellSprite(entry, at), weight: 1 };
       if (!entry || typeof entry !== "object") fail(`${at} must be a sprite name or { "sprite": … }`);
 
-      const sprite = requireSprite(entry.sprite, `${at}.sprite`);
+      const sprite = cellSprite(entry.sprite, `${at}.sprite`);
       if (entry.count === undefined) {
         return { sprite, weight: positive(entry.weight, 1, `${at}.weight`, fail) };
       }
@@ -153,6 +197,23 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
       fail(`collectibles.bonus.rate must be a fraction between 0 and 1 (got ${JSON.stringify(rate)})`);
     }
     bonus = { sprite: resolveMix(manifest.collectibles.bonus.sprite, "collectibles.bonus.sprite"), rate };
+
+    const effect = manifest.collectibles.bonus.effect;
+    if (effect) {
+      const at = "collectibles.bonus.effect";
+      if (!Number.isInteger(effect.duration) || effect.duration < 1) {
+        fail(`${at}.duration must be a whole number of steps ≥ 1 (got ${JSON.stringify(effect.duration)})`);
+      }
+      if (!effect.swap || typeof effect.swap !== "object" || Array.isArray(effect.swap) || Object.keys(effect.swap).length === 0) {
+        fail(`${at}.swap must name at least one sprite to swap, like { "ghost": "ghost_scared" }`);
+      }
+      for (const [from, to] of Object.entries(effect.swap)) {
+        requireSprite(from, `${at}.swap`);
+        requireSprite(to, `${at}.swap["${from}"]`);
+      }
+      // No prototype, for the same reason as the sprite table: these keys are sprite names.
+      bonus.effect = { duration: effect.duration, swap: Object.assign(Object.create(null), effect.swap) };
+    }
   }
 
   const terrain = {
@@ -167,6 +228,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     "figures.followerSpacing",
     fail
   );
+  if (!Number.isInteger(spacing)) fail(`figures.followerSpacing must be a whole number of steps (got ${spacing})`);
 
   // The leader must walk the path in lockstep with it: collectibles disappear on the
   // step index they are eaten at, so a leader trailing its own path would eat things
@@ -175,6 +237,12 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     fail(`figures.leader.offset must be 0 — only followers trail the path`);
   }
   const leader = resolveFigure(manifest.figures.leader, "figures.leader", "leader", 0, requireSprite, fail);
+  if (manifest.figures.followers !== undefined && !Array.isArray(manifest.figures.followers)) {
+    fail(`"figures.followers" must be a list of figures`);
+  }
+  if ((manifest.figures.followers ?? []).length > MOST_FOLLOWERS) {
+    fail(`"figures.followers" may hold at most ${MOST_FOLLOWERS} figures (this one has ${manifest.figures.followers!.length})`);
+  }
   const followers = (manifest.figures.followers ?? []).map((spec, i) =>
     resolveFigure(
       spec,
@@ -185,6 +253,23 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
       fail
     )
   );
+
+  // What a figure's sprites ask to have filled in is checked here as well, so that a theme does not draw in
+  // one formation and fail in the other, or before a bonus is eaten and not after.
+  const own = (table: object | undefined, key: string): boolean => !!table && Object.prototype.hasOwnProperty.call(table, key);
+  [leader, ...followers].forEach((figure, i) => {
+    const field = i === 0 ? "figures.leader" : `figures.followers[${i - 1}]`;
+    const names = new Set(Object.values(figure.sprites));
+    for (const name of [...names]) if (bonus?.effect && own(bonus.effect.swap, name)) names.add(bonus.effect.swap[name]);
+    for (const name of names) {
+      const sprite = sprites[name];
+      if (sprite.kind !== "inline") continue;
+      for (const [, key] of sprite.markup.matchAll(/\{\{\s*([a-zA-Z_]\w*)\s*\}\}/g)) {
+        if (RESERVED.includes(key) || own(figure.vars, key) || own(sprite.series, key)) continue;
+        fail(`${field}: sprite "${name}" references {{${key}}}, which the theme does not define (add it to the figure's "vars" or the sprite's "series")`);
+      }
+    }
+  });
 
   const defaultFormation = manifest.defaultFormation ?? (followers.length > 0 ? "train" : "single");
   if (defaultFormation !== "single" && defaultFormation !== "train") {
@@ -199,7 +284,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     homepage: manifest.homepage,
     source,
     layout,
-    background: { ...DEFAULT_BACKGROUND, ...manifest.background },
+    background: { dark: background.dark, light: background.light },
     sprites,
     terrain,
     collectibles: { pellet, bonus },
@@ -207,6 +292,16 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     followers,
     defaultFormation,
   };
+}
+
+/**
+ * What a theme's id looks like in front of the ids in its artwork. It has to
+ * start with a letter: "#8bit-sprite-hero" is not a selector a browser reads,
+ * and every style rule of a sprite is written under one like it.
+ */
+function idPrefix(id: string): string {
+  const plain = id.replace(/[^a-zA-Z0-9_-]+/g, "-");
+  return /^[a-zA-Z]/.test(plain) ? plain : `theme-${plain}`;
 }
 
 function resolveFigure(
@@ -228,12 +323,21 @@ function resolveFigure(
     if (name === undefined) {
       fail(`${field} has no sprite for direction "${direction}" (add it to "sprites", or set "sprite")`);
     }
-    sprites[direction] = requireSprite(name, `${field}.sprites.${direction}`);
+    sprites[direction] = requireSprite(name, spec.sprites?.[direction] === undefined ? `${field}.sprite` : `${field}.sprites.${direction}`);
   }
 
   const offset = spec.offset ?? defaultOffset;
   if (!Number.isInteger(offset) || offset < 0) {
     fail(`${field}.offset must be a whole number of steps ≥ 0 (got ${JSON.stringify(spec.offset)})`);
+  }
+
+  if (spec.vars !== undefined && (!spec.vars || typeof spec.vars !== "object" || Array.isArray(spec.vars))) {
+    fail(`${field}.vars must be a table like { "color": "#ff0000" }`);
+  }
+  for (const [key, value] of Object.entries(spec.vars ?? {})) {
+    if (RESERVED.includes(key)) fail(`${field}.vars.${key}: the renderer fills in {{${key}}} itself, so a var cannot be called that`);
+    const problem = valueProblem(value);
+    if (problem) fail(`${field}.vars.${key} ${problem}`);
   }
 
   return {
@@ -252,8 +356,8 @@ function positive(
   fail: (message: string) => never
 ): number {
   if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    fail(`${field} must be a positive number (got ${JSON.stringify(value)})`);
+  if (typeof value !== "number" || !(value > 0 && value <= LARGEST_NUMBER)) {
+    fail(`${field} must be a positive number, at most ${LARGEST_NUMBER} (got ${JSON.stringify(value)})`);
   }
   return value;
 }
@@ -265,8 +369,8 @@ function nonNegative(
   fail: (message: string) => never
 ): number {
   if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    fail(`${field} must be a number ≥ 0 (got ${JSON.stringify(value)})`);
+  if (typeof value !== "number" || !(value >= 0 && value <= LARGEST_NUMBER)) {
+    fail(`${field} must be a number from 0 to ${LARGEST_NUMBER} (got ${JSON.stringify(value)})`);
   }
   return value;
 }

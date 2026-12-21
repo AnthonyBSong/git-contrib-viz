@@ -149,6 +149,32 @@ git-viz --contributions calendar.json \
 
 ## Bringing your own artwork
 
+The short way is a theme script: a small Python file that says what replaces each
+part of Pac-Man, compiled to `theme.json` with `./gitvizc`. Whatever the script
+leaves out stays Pac-Man's.
+
+```python
+theme = Theme(
+    name="Zombie Town",
+    sprites=[
+        Sprite("hotdog", file="sprites/hotdog.svg"),
+        Sprite("grass", file="sprites/grass.svg"),
+        Sprite("wrecked-car", file="sprites/wrecked-car.svg"),
+    ],
+    pellet="hotdog",
+    walls=["grass", Pick("wrecked-car", count=1)],
+)
+```
+
+```bash
+./gitvizc themes/zombie-town/theme.py     # writes themes/zombie-town/theme.json
+```
+
+[gitviz-dsl/README.md](gitviz-dsl/README.md) describes the language. If you work
+with a coding agent, `.claude/skills/gitviz-theme/` teaches it to write the script.
+The rest of this section is the `theme.json` format the script compiles to, which
+you can also write by hand.
+
 A theme is a directory with a `theme.json` manifest and some SVG files — no code.
 [docs/themes.md](docs/themes.md) is the full format; `themes/example-shapes/` is a
 complete theme built from inline markup that you can copy as a starting point.
@@ -206,6 +232,8 @@ Theme resolution order: an explicit directory path, then `./themes` and any
 `--theme-path` / `GIT_VIZ_THEME_PATH` directory, then the built-in ids. This is
 the seam a theme marketplace plugs into — installing a theme will mean dropping its
 directory on that search path, with no change to the renderer, the CLI or the Action.
+A theme on the search path is found by its folder's name, so the folder is named
+after the theme's `id`; `--list-themes` warns about one whose `theme.json` says another.
 
 Since the search path includes `./themes` in the working directory, a theme committed
 to your own profile repository works in the Action with no extra wiring:
@@ -232,6 +260,10 @@ dist/index.js                       — Bundled action entry point (auto-built)
 docs/themes.md                      — Theme manifest format
 themes/example-shapes/              — Reference theme, inline markup only
 scripts/test.js                     — Test suite (npm test)
+gitvizc                             — Theme compiler: theme.py in, theme.json out
+gitviz-dsl/                         — The Python language theme scripts are written in
+gitviz/                             — The compiler behind gitvizc, and Pac-Man as a theme script
+.claude/skills/gitviz-theme/        — Agent skill for writing a theme script
 .github/workflows/
   main.yml                          — Self-test on AnthonyBSong's contributions
   build.yml                         — Tests and rebuilds dist/ on changes
