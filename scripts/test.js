@@ -36,6 +36,9 @@ function fixture() {
   return { weeks, totalContributions: 1000, username: "fixture" };
 }
 
+// Every generated id holds a hash of what its theme holds. Tests that spell an id out leave it out.
+const unhashed = (text) => text.replace(/-[0-9a-f]{16}-sprite-/g, "-sprite-");
+
 const pacman = () => theme.loadTheme("pacman");
 const dogs = () => theme.loadTheme("dogs");
 
@@ -169,7 +172,7 @@ test("the dogs theme has no bonus item, so the grid grows no bonus cells", () =>
 test("file-based artwork is emitted once as a symbol and referenced per cell", () => {
   const dogsTheme = dogs();
   const grid = buildGrid(fixture());
-  const svg = createSvg(grid, dogsTheme, { formation: "single" });
+  const svg = unhashed(createSvg(grid, dogsTheme, { formation: "single" }));
 
   const symbols = [...svg.matchAll(/<symbol id="([^"]+)"/g)].map((m) => m[1]);
   assert.deepStrictEqual(symbols.sort(), ["dogs-sprite-biscuit", "dogs-sprite-corgi_right"]);
@@ -180,7 +183,7 @@ test("file-based artwork is emitted once as a symbol and referenced per cell", (
 test("unused figures cost nothing: a single run omits the followers' artwork", () => {
   const grid = buildGrid(fixture());
   const single = createSvg(grid, dogs(), { formation: "single" });
-  const train = createSvg(grid, dogs(), { formation: "train" });
+  const train = unhashed(createSvg(grid, dogs(), { formation: "train" }));
 
   assert.ok(!single.includes("shiba"), "a follower's artwork leaked into a single-figure run");
   assert.ok(train.includes("dogs-sprite-shiba_right"));
@@ -188,7 +191,7 @@ test("unused figures cost nothing: a single run omits the followers' artwork", (
 });
 
 test("a derived pose reuses its base symbol and only adds a mirror", () => {
-  const svg = createSvg(buildGrid(fixture()), dogs(), { formation: "single" });
+  const svg = unhashed(createSvg(buildGrid(fixture()), dogs(), { formation: "single" }));
   assert.match(svg, /<g transform="translate\(14,0\) scale\(-1,1\)"><use href="#dogs-sprite-corgi_right"/);
   assert.strictEqual((svg.match(/<symbol id="dogs-sprite-corgi/g) || []).length, 1);
 });
@@ -375,7 +378,7 @@ test("a theme loaded from a directory renders like a built-in one", () => {
   assert.strictEqual(loaded.id, "test-theme");
   assert.strictEqual(loaded.defaultFormation, "single");
 
-  const svg = createSvg(buildGrid(fixture()), loaded, {});
+  const svg = unhashed(createSvg(buildGrid(fixture()), loaded, {}));
   assert.match(svg, /<symbol id="test-theme-sprite-hero" viewBox="0 0 40 40"/);
   assert.match(svg, /fill="#abcdef"/);
   assert.match(svg, /<title>GitHub Contributions — Test Theme<\/title>/);
@@ -810,8 +813,8 @@ test("what is not drawing is taken out, and the drawing around it stays", () => 
 
   // A link keeps its place and loses its address, so the words inside a <text> stay where they were.
   assert.deepStrictEqual(clean(`<text>see <a href="https://evil.example/" target="_blank">this</a></text>`), [
-    `<text>see <a target="_blank">this</a></text>`,
-    ["removed a link: https://evil.example/"],
+    `<text>see <a>this</a></text>`,
+    ["removed a link: https://evil.example/", "removed the attribute target: SVG does not draw with it"],
   ]);
   // A drawing inside the drawing becomes a group.
   assert.deepStrictEqual(clean(`<svg x="1" onload="alert(1)"><rect/></svg><rect/>`), [`<g><rect/></g><rect/>`, ["a nested <svg> is drawn as a plain group: its x, y, width, height and viewBox are not applied", "removed inline event handler"]]);
@@ -819,9 +822,8 @@ test("what is not drawing is taken out, and the drawing around it stays", () => 
   assert.deepStrictEqual(clean(`<foreignObject><br><p>hi</foreignObject><rect/>`), [`<rect/>`, ["removed <foreignObject> element(s)"]]);
   // Editor extras go quietly. A shape under a prefix would be missed, so that one is reported.
   assert.deepStrictEqual(clean(`<sodipodi:namedview/><title>Dog</title><svg:rect/><rect/>`), [`<rect/>`, ["removed <svg:rect> element(s)"]]);
-  // Labels are not CSS, whatever they hold.
-  const labelled = `<g data-name="Layer 1 (copy)" aria-label="Smile :)" xml:lang="en"/>`;
-  assert.deepStrictEqual(clean(labelled), [labelled, []]);
+  // Labels are not CSS, whatever they hold. An editor's own labels go quietly: nothing draws from them.
+  assert.deepStrictEqual(clean(`<g data-name="Layer 1 (copy)" aria-label="Smile :)" xml:lang="en"/>`), [`<g aria-label="Smile :)" xml:lang="en"/>`, []]);
   // A broken tag draws nothing, and the author is told.
   assert.deepStrictEqual(clean(`<rect width="1"<circle r="2"/>`), [
     `&lt;rect width="1"<circle r="2"/>`,
@@ -843,12 +845,26 @@ test("what is not drawing is taken out, and the drawing around it stays", () => 
   // Whatever follows the dot: a browser reads "button.1" as an event on the element "button". A time keeps its dot.
   assert.strictEqual(
     clean(`<circle><animate attributeName="r" begin="hostbtn._go; hostbtn.1; 1.5s; 0:01.5; -0.5s; click" dur="1s"/></circle>`)[0],
-    `<circle><animate attributeName="r" begin="1.5s; 0:01.5; -0.5s; click" dur="1s"/></circle>`
+    `<circle><animate attributeName="r" begin="1.5s; -0.5s; click" dur="1s"/></circle>`
   );
+  // Only what every browser reads as a time keeps a dot. An event on the element itself may be followed by a time.
+  assert.strictEqual(
+    clean(`<set attributeName="x" to="1" begin="1.5S; 1:2.5s; 10:00:01.5; 911.5s\u00a0; \ufeff912.5s; {{t}}; f-1.end; a.click+1s; click+0.5s; mouseover-0.2s; 2s"/>`)[0],
+    `<set attributeName="x" to="1" begin="10:00:01.5; {{t}}; click+0.5s; mouseover-0.2s; 2s"/>`
+  );
+  // A clock in two-digit fields is a time to every browser; a number past what Safari holds is not.
+  assert.strictEqual(
+    clean(`<set attributeName="x" to="1" begin="00:01.5; 00:00:02.250; ${"1".repeat(40)}.5s; 1:2.5s"/>`)[0],
+    `<set attributeName="x" to="1" begin="00:01.5; 00:00:02.250"/>`
+  );
+  // However long the value, it is read once: no part is compared with every other.
+  const started = Date.now();
+  clean(`<set attributeName="x" to="1" begin="${" ".repeat(300000)}.x; ${"(;".repeat(100000)}${"a;".repeat(100000)}a+${" ".repeat(300000)}.x"/>`);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
   // A begin taken off for any other reason leaves the animation waiting too, as it did where it came from.
   assert.deepStrictEqual(clean(`<circle><animate attributeName="r" begin="accessKey(a)" dur="1s"/></circle>`), [
     `<circle><animate attributeName="r" begin="indefinite" dur="1s"/></circle>`,
-    ["removed the attribute begin: it calls accessKey()"],
+    ["removed what is neither a time nor an event from begin: accessKey(a)"],
   ]);
 });
 
@@ -859,7 +875,7 @@ test("what is written reads the same to every parser, and is what was checked", 
   assert.strictEqual(clean(`<text font-family="'A&#10;B', serif">a\nb</text>`), `<text font-family="'A B', serif">a\nb</text>`);
   // A quote in a value stays inside the value.
   assert.strictEqual(clean(`<rect aria-label="x&quot; onload=&quot;alert(1)" width="1"/>`), `<rect aria-label="x&quot; onload=&quot;alert(1)" width="1"/>`);
-  assert.strictEqual(clean(`<rect class='a"b' data-x="&lt;script&gt;&amp;"/>`), `<rect class="a&quot;b" data-x="&lt;script&gt;&amp;"/>`);
+  assert.strictEqual(clean(`<rect class='a"b' aria-label="&lt;script&gt;&amp;"/>`), `<rect class="a&quot;b" aria-label="&lt;script&gt;&amp;"/>`);
   // Every reference is renamed, to an id the drawing declares or not, so none reaches outside it.
   assert.strictEqual(
     clean(`<use href="#outside"/><rect fill="url(#outside)" style="mask: url( '#other' )"/><set xlink:href="#site-logo" attributeName="fill" to="red"/>`),
@@ -904,7 +920,7 @@ test("a placeholder may stand wherever a value cannot change what the markup mea
   // An address cannot be filled in: url() and href with a placeholder in them point nowhere.
   assert.strictEqual(theme.sanitizeSvgMarkup(`<rect fill="url({{a}})" stroke="url(#{{a}})"/>`, "p"), `<rect fill="none" stroke="none"/>`);
   // {{children}} spaced with a no-break space is still {{children}}, and still not allowed inside a tag.
-  const spaced = { ...MINIMAL, sprites: { ...MINIMAL.sprites, blob: { inline: `<circle r="5" data-x="{{\u00a0children\u00a0}}"/>` } } };
+  const spaced = { ...MINIMAL, sprites: { ...MINIMAL.sprites, blob: { inline: `<circle r="5" aria-label="{{\u00a0children\u00a0}}"/>` } } };
   assert.throws(() => theme.loadTheme(writeTheme(spaced, { "art/hero.svg": HERO_SVG })), /\{\{children\}\} has to stand between tags/);
 
   // A typed-in sprite is pasted once for each figure, ids and all, so a gradient reached by id shows one figure's colour.
@@ -912,14 +928,20 @@ test("a placeholder may stand wherever a value cannot change what the markup mea
   const told = { warnings: [] };
   theme.loadTheme(writeTheme({ ...MINIMAL, sprites: { ...MINIMAL.sprites, shared }, figures: { leader: { sprite: "shared", vars: { coat: "red" } } } }, { "art/hero.svg": HERO_SVG }), { report: told });
   assert.match(told.warnings.join("\n"), /sprite "shared": every figure drawn with this sprite shares its ids/);
+  // Not when nothing reaches an id, or when what is filled in is the same for every figure.
+  for (const inline of [`<g id="body"><rect fill="{{coat}}"/></g>`, `<circle id="c" r="5"><animate attributeName="r" dur="{{dur}}s" keyTimes="{{keyTimes}}" values="1;2"/></circle><use href="#c"/>`]) {
+    const quiet = { warnings: [] };
+    theme.loadTheme(writeTheme({ ...MINIMAL, sprites: { ...MINIMAL.sprites, quiet: { inline } }, figures: { leader: { sprite: "quiet", vars: { coat: "red" } } } }, { "art/hero.svg": HERO_SVG }), { report: quiet });
+    assert.deepStrictEqual(quiet.warnings, []);
+  }
 
   // What is filled in is not read again: a value cannot finish a placeholder, least of all {{children}}.
-  const nested = `<rect width="14" height="14" data-x="{{chil{{e}}dren}}" class="/{{{{a}}}}* {{{{e}}}}"/>`;
-  const loaded = theme.loadTheme(
-    writeTheme({ ...MINIMAL, sprites: { ...MINIMAL.sprites, nested: { inline: nested } }, figures: { leader: { sprite: "nested", vars: { a: "children", e: "" } } } }, { "art/hero.svg": HERO_SVG })
-  );
-  const drawn = theme.renderSprite(loaded.sprites.nested, { vars: loaded.leader.vars, children: "<animate/>" });
-  assert.strictEqual(drawn, `<g><animate/><rect width="14" height="14" data-x="{{children}}" class="/{{children}}* {{}}"/></g>`);
+  const nested = `<rect width="14" height="14" aria-label="{{chil{{e}}dren}}" class="/{{{{a}}}}* {{{{e}}}}"/>`;
+  const drawn = theme.renderSprite({ name: "nested", kind: "inline", markup: nested, series: {} }, { vars: { a: "children", e: "" }, children: "<animate/>" });
+  assert.strictEqual(drawn, `<g><animate/><rect width="14" height="14" aria-label="{{children}}" class="/{{children}}* {{}}"/></g>`);
+  // A theme cannot hold such a sprite: what it leaves is a "{{" that some web pages run.
+  const nestedTheme = { ...MINIMAL, sprites: { ...MINIMAL.sprites, nested: { inline: nested } }, figures: { leader: { sprite: "nested", vars: { a: "children", e: "" } } } };
+  assert.throws(() => theme.loadTheme(writeTheme(nestedTheme, { "art/hero.svg": HERO_SVG })), /sprite "nested" holds a "\{\{" that is never filled in/);
 });
 
 test("a character XML does not allow is gone before anything is checked", () => {
@@ -1097,10 +1119,121 @@ test("a cell in the corner is in a group of its own, like every other", () => {
   assert.strictEqual(svg.split(`)"><set attributeName="overflow"`).length - 1, all);
 });
 
+test("what a figure's values make of a style or a begin is checked again", () => {
+  const draw = (markup, vars) => theme.renderSprite({ name: "s", kind: "inline", markup, series: {} }, { vars, children: "<animate/>" });
+  // A value cannot add a setting the cleaner would have taken out, whether it names it or finishes its name.
+  assert.strictEqual(draw(`<rect style="fill: {{c}}: section 41"/>`, { c: "#fc0; counter-set" }), `<g><animate/><rect/></g>`);
+  assert.strictEqual(draw(`<rect style="counter-{{k}}: {{v}}"/>`, { k: "set", v: "section 41" }), `<g><animate/><rect/></g>`);
+  assert.strictEqual(draw(`<rect style="fill: {{c}}"/>{{children}}`, { c: "#fc0" }), `<rect style="fill: #fc0"/><animate/>`);
+  // A begin may differ from figure to figure, and still cannot name an element of the page.
+  assert.strictEqual(draw(`<set attributeName="x" to="1" begin="-{{phase}}s"/>`, { phase: "0.25" }), `<g><animate/><set attributeName="x" to="1" begin="-0.25s"/></g>`);
+  assert.strictEqual(draw(`<set attributeName="x" to="1" begin="{{t}}"/>`, { t: "host.go" }), `<g><animate/><set attributeName="x" to="1" begin="indefinite"/></g>`);
+  // The renderer's own markup is not checked again.
+  assert.strictEqual(draw(`<g fill="{{c}}">{{children}}</g>`, { c: "red" }), `<g fill="red"><animate/></g>`);
+});
+
+test("sprites made from one drawing share it, however many there are", () => {
+  const big = `<svg viewBox="0 0 10 10"><path d="${"M1 1h1".repeat(400000)}"/></svg>`;
+  const sprites = { ...MINIMAL.sprites };
+  for (let i = 0; i < 400; i++) sprites[`copy${i}`] = { from: "hero", scale: 1 + i / 1000 };
+  const before = process.memoryUsage().heapUsed;
+  const loaded = theme.loadTheme(writeTheme({ ...MINIMAL, sprites }, { "art/hero.svg": big }));
+  assert.ok(process.memoryUsage().heapUsed - before < 200 * 2 ** 20, `${Math.round((process.memoryUsage().heapUsed - before) / 2 ** 20)} MB`);
+  assert.strictEqual(loaded.sprites.copy7.symbolDefs, loaded.sprites.hero.symbolDefs);
+});
+
+test("two themes with the same id and sprite names still have ids of their own", () => {
+  // Pasted into one page, each chart would otherwise restyle the other, or draw the other's artwork.
+  const ids = (svg) => [...svg.matchAll(/<symbol id="([^"]+)"/g)].map((m) => m[1]);
+  const mine = createSvg(buildGrid(fixture()), theme.loadTheme(writeTheme(MINIMAL, { "art/hero.svg": HERO_SVG })), {});
+  const copy = createSvg(buildGrid(fixture()), theme.loadTheme(writeTheme(MINIMAL, { "art/hero.svg": HERO_SVG.replace("#123456", "#ff00ff") })), {});
+  const again = createSvg(buildGrid(fixture()), theme.loadTheme(writeTheme(MINIMAL, { "art/hero.svg": HERO_SVG })), {});
+  assert.strictEqual(ids(mine).length, 1);
+  assert.notDeepStrictEqual(ids(mine), ids(copy));
+  // The same theme gives the same ids every time, so a chart does not change when its theme has not.
+  assert.deepStrictEqual(ids(mine), ids(again));
+  assert.strictEqual(mine, again);
+});
+
+test("a drawing cannot change how the page around it counts, focuses or points", () => {
+  const clean = (markup) => {
+    const report = { warnings: [] };
+    return [theme.sanitizeSvgMarkup(markup, "p", "#p", report), report.warnings];
+  };
+  // Counters are the page's: a sprite counting "section" would renumber the page's headings.
+  for (const property of ["counter-increment: section 1000", "counter-set: section 41", "counter-reset: h2", "view-transition-name: hero",
+    "view-timeline-name: --hero", "scroll-timeline: --page block", "timeline-scope: --hero", "animation-timeline: --page", "anchor-name: --menu"]) {
+    assert.strictEqual(clean(`<rect style="${property}"/>`)[0], `<rect/>`);
+    assert.strictEqual(clean(`<style>rect { ${property} }</style><rect/>`)[0], `<rect/>`);
+  }
+  // A pointer is drawn over the page, so it is not drawn from a picture, however the picture gets there.
+  // A url() points only at an id in the drawing. A picture goes in <image href>. A pointer by name is fine.
+  const picture = "url(data:image/png;base64,iVBORw0KGgo=)";
+  for (const markup of [
+    `<rect cursor="${picture} 127 127, auto" style="cursor: ${picture} 127 127, auto"/>`,
+    `<style>rect { cursor: ${picture} 127 127, auto }</style><rect/>`,
+    `<rect style="--c: ${picture} 127 127; cursor: var(--c), auto"/>`,
+    `<rect><set attributeName="cursor" to="${picture} 127 127, auto"/></rect>`,
+    `<style>@keyframes k { to { cursor: ${picture} } }</style><rect style="animation: k 1s"/>`,
+  ]) {
+    const [written, warnings] = clean(markup);
+    assert.ok(!written.includes("data:"), written);
+    assert.ok(warnings.some((w) => w.startsWith("removed a url() that is not an #id in the drawing: data:image/png")), warnings.join("\n"));
+  }
+  assert.strictEqual(clean(`<rect cursor="pointer" style="cursor: crosshair"/>`)[0], `<rect cursor="pointer" style="cursor: crosshair"/>`);
+  assert.strictEqual(clean(`<image href="${picture.slice(4, -1)}"/>`)[0], `<image href="${picture.slice(4, -1)}"/>`);
+  // Nor through an animation of the counter itself.
+  assert.ok(!clean(`<style>@keyframes k { to { counter-increment: section 1000 } }</style><rect/>`)[0].includes("counter"));
+  // Focus, keys and popovers are the page's too.
+  assert.deepStrictEqual(clean(`<a tabindex="0" autofocus="" accesskey="s" popovertarget="menu" interestfor="menu"><rect/></a>`), [
+    `<a><rect/></a>`,
+    ["tabindex", "autofocus", "accesskey", "popovertarget", "interestfor"].map((name) => `removed the attribute ${name}: SVG does not draw with it`),
+  ]);
+  // Only what SVG draws with is kept. Labels an editor leaves go quietly; anything else is said, briefly.
+  assert.deepStrictEqual(clean(`<rect data-bs-toggle="modal" hx-get="/x" x-init="go" aria-owns="form" fill="red"/>`), [
+    `<rect fill="red"/>`,
+    ["hx-get", "x-init", "aria-owns"].map((name) => `removed the attribute ${name}: SVG does not draw with it`),
+  ]);
+  // A figure may say it is a picture, and not that it is a button, a link or an alert from the page.
+  assert.deepStrictEqual(clean(`<g role="img" aria-label="Pac-Man"><rect role=" Graphics-Symbol "/></g><g role="alert"/><g role="button"/>`), [
+    `<g role="img" aria-label="Pac-Man"><rect role=" Graphics-Symbol "/></g><g/><g/>`,
+    ["removed the role alert: a drawing may only say it is a picture", "removed the role button: a drawing may only say it is a picture"],
+  ]);
+  const [kept, said] = clean(`<rect ${"a".repeat(60000)}="1" fill="red"/>`);
+  assert.strictEqual(kept, `<rect fill="red"/>`);
+  assert.ok(said[0].length < 120, said[0]);
+});
+
+test("a theme much larger than its drawings is still read quickly, and said briefly", () => {
+  // A drawing named many times in a list is checked once.
+  const heavy = `<text>${"{ ".repeat(30000)}</text>`;
+  const many = { ...MINIMAL, sprites: { ...MINIMAL.sprites, heavy: { inline: heavy } }, terrain: { wall: Array(100000).fill("heavy") } };
+  const started = Date.now();
+  theme.loadTheme(writeTheme(many, { "art/hero.svg": HERO_SVG }));
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+  // A name is one line, and a message quotes only the start of what it was given.
+  assert.throws(() => theme.loadTheme(writeTheme({ ...MINIMAL, name: "n".repeat(201) }, { "art/hero.svg": HERO_SVG })), /"name" must be one line of plain text, at most 200 characters/);
+  assert.throws(() => theme.loadTheme(writeTheme({ ...MINIMAL, background: { dark: "a".repeat(31) } }, { "art/hero.svg": HERO_SVG })), /background\.dark must be a colour/);
+  const unknown = { ...MINIMAL, figures: { leader: { sprite: "x".repeat(100000) } } };
+  assert.throws(() => theme.loadTheme(writeTheme(unknown, { "art/hero.svg": HERO_SVG })), (err) => err.message.length < 600);
+  // A style sheet whose url(#…) renaming would pass 16 MB is refused as it is renamed, not after.
+  const long = { ...MINIMAL, id: "i".repeat(64), sprites: { ...MINIMAL.sprites, ["n".repeat(64)]: { file: "art/a.svg" } } };
+  const sheet = `<svg viewBox="0 0 1 1"><style>a{b:${"url(#a)".repeat(141000)};{}}</style></svg>`;
+  const before = Date.now();
+  assert.throws(() => theme.loadTheme(writeTheme(long, { "art/hero.svg": HERO_SVG, "art/a.svg": sheet })), /more than 16 MB once its ids and style rules are renamed/);
+  assert.ok(Date.now() - before < 3000, `took ${Date.now() - before} ms`);
+});
+
+test("a background from an Illustrator export is not one", () => {
+  const warnings = loadHero(`<svg viewBox="0 0 14 14" style="enable-background:new 0 0 14 14;"><rect/></svg>`)[0];
+  assert.deepStrictEqual(warnings, []);
+  assert.match(loadHero(`<svg viewBox="0 0 14 14" style="background:#fff"><rect/></svg>`)[0].join(" "), /background on the file's <svg> tag is not drawn/);
+});
+
 test("a theme whose id starts with a digit still gets style rules a browser reads", () => {
   const dir = writeTheme({ ...MINIMAL, id: "8bit.heroes" }, { "art/hero.svg": `<svg viewBox="0 0 1 1"><style>.a { fill: red }</style><rect class="a" id="r"/></svg>` });
   assert.strictEqual(
-    theme.loadTheme(dir).sprites.hero.symbolDefs,
+    unhashed(theme.loadTheme(dir).sprites.hero.symbolDefs),
     `<symbol id="theme-8bit-heroes-sprite-hero" viewBox="0 0 1 1" preserveAspectRatio="xMidYMid meet">` +
       `<style>#theme-8bit-heroes-sprite-hero .a { fill: red }</style><rect class="a" id="theme-8bit-heroes-sprite-hero-r"/></symbol>`
   );
@@ -1152,7 +1285,7 @@ test("typed-in artwork that uses xlink:href gets the prefix declared", () => {
 
 test("a viewBox written to break out of its attribute is not used", () => {
   const dir = writeTheme(MINIMAL, { "art/hero.svg": `<svg viewBox='0 0 9 9" onclick="alert(1)' width="40" height="40"><rect width="40" height="40" fill="#123456"/></svg>` });
-  const svg = createSvg(buildGrid(fixture()), theme.loadTheme(dir), {});
+  const svg = unhashed(createSvg(buildGrid(fixture()), theme.loadTheme(dir), {}));
   assert.ok(!svg.includes("onclick"));
   assert.match(svg, /<symbol id="test-theme-sprite-hero" viewBox="0 0 40 40"/);
 });
@@ -1204,7 +1337,7 @@ test("artwork ids are namespaced so two sprites cannot collide", () => {
     { "art/hero.svg": withIds("#111111"), "art/rival.svg": withIds("#222222") }
   );
 
-  const svg = createSvg(buildGrid(fixture()), theme.loadTheme(dir), { formation: "train" });
+  const svg = unhashed(createSvg(buildGrid(fixture()), theme.loadTheme(dir), { formation: "train" }));
   assert.match(svg, /id="test-theme-sprite-hero-paint"/);
   assert.match(svg, /id="test-theme-sprite-rival-paint"/);
   assert.match(svg, /fill="url\(#test-theme-sprite-hero-paint\)"/);
@@ -1251,7 +1384,7 @@ test("a viewBox is read from the artwork, or from its width and height", () => {
 function loadHero(file) {
   const report = { warnings: [] };
   const loaded = theme.loadTheme(writeTheme(MINIMAL, { "art/hero.svg": file }), { report });
-  return [report.warnings, loaded.sprites.hero.symbolDefs];
+  return [report.warnings, unhashed(loaded.sprites.hero.symbolDefs)];
 }
 
 test("a drawing that leans on its DOCTYPE says so", () => {
@@ -1263,10 +1396,12 @@ test("a drawing that leans on its DOCTYPE says so", () => {
   assert.deepStrictEqual(loadHero(`${doctype}<svg xmlns="&ns_svg;" viewBox="0 0 1 1"><rect fill="#123456"/></svg>`)[0], []);
 });
 
-test("a placeholder in a drawing every cell shares is reported, not filled", () => {
-  const [warnings, drawing] = loadHero(`<svg viewBox="0 0 1 1"><rect width="1" height="1" fill="{{coat}}"/></svg>`);
-  assert.deepStrictEqual(warnings, [`sprite "hero": {{coat}} is left as it is: placeholders are only filled in "inline" markup that has no viewBox`]);
-  assert.ok(drawing.includes(`fill="{{coat}}"`), drawing);
+test("a placeholder in a drawing every cell shares is refused: it would never be filled in", () => {
+  // Some web pages run what stands between {{ and }}, so a "{{" is written only where it is filled in.
+  const unfilled = /sprite "hero" holds a "\{\{" that is never filled in, and some web pages run what stands between \{\{ and \}\}/;
+  assert.throws(() => loadHero(`<svg viewBox="0 0 1 1"><rect width="1" height="1" fill="{{coat}}"/></svg>`), unfilled);
+  // Written as character references, or in text, it is still a "{{".
+  assert.throws(() => loadHero(`<svg viewBox="0 0 1 1"><text>&#123;&#x7B; constructor.constructor('alert(1)')() }}</text></svg>`), unfilled);
 });
 
 test("what a file's own <svg> tag sets is carried on a group around the drawing", () => {
@@ -1286,7 +1421,7 @@ test("what a file's own <svg> tag sets is carried on a group around the drawing"
   assert.deepStrictEqual(
     loadHero(`<svg viewBox="0 0 24 24" onload="alert(1)" style="fill: url(https://evil.example/a.svg#b)" id="Layer_1"></g><path d="M4 4h16"/></svg>`),
     [
-      [`sprite "hero": removed inline event handler`, `sprite "hero": removed a url() that is neither an #id nor an embedded image: https://evil.example/a.svg#b`, `sprite "hero": dropped 1 unmatched closing tag(s)`],
+      [`sprite "hero": removed inline event handler`, `sprite "hero": removed a url() that is not an #id in the drawing: https://evil.example/a.svg#b`, `sprite "hero": dropped 1 unmatched closing tag(s)`],
       symbol(`<g style="fill: none" id="test-theme-sprite-hero-Layer_1"></g><path d="M4 4h16"/>`),
     ]
   );
@@ -1297,8 +1432,8 @@ test("what a file's own <svg> tag sets is carried on a group around the drawing"
   );
   // The tag is read with the drawing, so a ">" inside one of its values does not cut it short.
   assert.deepStrictEqual(
-    loadHero(`<svg viewBox="0 0 24 24" data-note="a>b" onload="alert(1)" fill="none"><path d="M4 4h16"/></svg>`),
-    [[`sprite "hero": removed inline event handler`], symbol(`<g data-note="a&gt;b" fill="none"><path d="M4 4h16"/></g>`)]
+    loadHero(`<svg viewBox="0 0 24 24" aria-label="a>b" onload="alert(1)" fill="none"><path d="M4 4h16"/></svg>`),
+    [[`sprite "hero": removed inline event handler`], symbol(`<g aria-label="a&gt;b" fill="none"><path d="M4 4h16"/></g>`)]
   );
   // What is taken off the tag is said, also when nothing of it is left.
   assert.deepStrictEqual(

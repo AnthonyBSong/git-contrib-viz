@@ -57,6 +57,10 @@ LONGEST_VALUE = 200
 PLAIN_VALUE_HELP = f"may only hold letters, digits, spaces and # . , ; % + - _, {LONGEST_VALUE} characters at most"
 MOST_MIRRORS = 8  # in a row; the renderer writes one transform for each
 LONGEST_PATH = 1024
+
+# The renderer's limits on the theme's name and on a colour word.
+LONGEST_TITLE = 200
+LONGEST_COLOUR_WORD = 30
 MOST_PLACEHOLDERS = 200  # in one sprite's svg= markup, {{children}} included
 
 # Pac-Man's own sprites are drawn for a cell this many units wide.
@@ -126,9 +130,12 @@ class Checker:
             value = getattr(theme, setting)
             if value is not None and not (is_text(value) and value.strip().strip("\ufeff").strip()):
                 self.error(theme, setting, f"{setting} must be text (got {show(value)})")
-        # The name is printed in logs and written into the SVG's title.
-        if is_text(theme.name) and any(unicodedata.category(c) in ("Cc", "Cs") or c in "\ufffe\uffff" for c in theme.name):
-            self.error(theme, "name", f"name must be one line of plain text (got {show(theme.name)})")
+        # The name is printed in logs and written into the SVG's title, where some web pages run what stands between {{ and }}.
+        if is_text(theme.name) and "{{" in theme.name:
+            self.error(theme, "name", 'name may not hold "{{": some web pages run what stands between {{ and }}')
+        if is_text(theme.name) and (any(unicodedata.category(c) in ("Cc", "Cs") or c in "\ufffe\uffff" for c in theme.name)
+                                    or js_length(theme.name) > LONGEST_TITLE):
+            self.error(theme, "name", f"name must be one line of plain text, at most {LONGEST_TITLE} characters (got {show(theme.name)})")
 
         self.check_sprites()
 
@@ -210,6 +217,9 @@ class Checker:
                 self.error(sprite, "svg", f"{where}: svg markup is written into every cell that shows it, so the most is {MOST_MARKUP // 1024} KB; put a bigger drawing in a file and use file=")
             elif len(PLACEHOLDER.findall(readable(sprite.svg))) > MOST_PLACEHOLDERS:
                 self.error(sprite, "svg", f"{where}: svg markup may hold at most {MOST_PLACEHOLDERS} {{{{placeholders}}}}")
+            elif "{{" in PLACEHOLDER.sub("", readable(sprite.svg)):
+                # Some web pages run what stands between {{ and }}, and a chart may be pasted into one.
+                self.error(sprite, "svg", f'{where}: svg markup holds a "{{{{" that is not a {{{{placeholder}}}}, and some web pages run what stands between {{{{ and }}}}')
         else:
             self.check_mirror(sprite)
 
@@ -440,9 +450,7 @@ def is_text(value):
 
 def is_plain(value):
     """True for text a {{name}} may be filled with: letters, marks and digits of any alphabet, and a few signs."""
-    # The renderer counts as JavaScript does, where a character outside the first 65536 is two.
-    length = sum(2 if ord(c) > 0xFFFF else 1 for c in value)
-    return length <= LONGEST_VALUE and all(c in PLAIN_MARKS or unicodedata.category(c)[0] in "LMN" for c in value)
+    return js_length(value) <= LONGEST_VALUE and all(c in PLAIN_MARKS or unicodedata.category(c)[0] in "LMN" for c in value)
 
 
 def is_number(value):
@@ -453,13 +461,18 @@ def is_whole(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def js_length(text):
+    """The length of text as the renderer counts it: JavaScript counts a character outside the first 65536 as two."""
+    return sum(2 if ord(c) > 0xFFFF else 1 for c in text)
+
+
 def is_colour(value):
     """True for "#rgb" and "#rrggbb" (with or without alpha), and for a colour word."""
     if not is_text(value):
         return False
     if value.startswith("#"):
         return len(value) - 1 in (3, 4, 6, 8) and all(c in string.hexdigits for c in value[1:])
-    return value.isascii() and value.isalpha()
+    return value.isascii() and value.isalpha() and len(value) <= LONGEST_COLOUR_WORD
 
 
 # ============================================================================
@@ -530,7 +543,7 @@ def check_manifest(theme, manifest, base):
             if missing:
                 errors.append(error_at(node, "vars",
                     f'{what}: sprite "{name}" has {braces(missing)} in its markup; '
-                    f'give the figure vars for it, like vars={{"{missing[0]}": "..."}}'))
+                    f'give the figure vars for it, like vars={{"{cut(missing[0])}": "..."}}'))
             if name in swap:
                 missing = unfilled(sprites, swap[name], filled, True, scanned)
                 if missing:
@@ -597,4 +610,9 @@ def without_comments(markup):
 
 
 def braces(names):
-    return listed("{{" + name + "}}" for name in names)
+    return listed("{{" + cut(name) + "}}" for name in names)
+
+
+def cut(name):
+    """A name from a drawing, short enough to quote."""
+    return name if len(name) <= LONGEST_NAME else name[:LONGEST_NAME] + "…"

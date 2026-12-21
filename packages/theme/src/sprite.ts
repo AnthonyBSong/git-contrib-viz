@@ -10,7 +10,7 @@
  */
 
 import type { Direction, DirectionSeries, ResolvedSprite, SpriteSpec } from "./types";
-import { parseSvgDocument, readViewBox, sanitizeSvgMarkup, type SanitizeReport } from "./svg-asset";
+import { parseSvgDocument, readViewBox, refilled, sanitizeSvgMarkup, truncate, type SanitizeReport } from "./svg-asset";
 
 /** Marks where injected markup goes inside a sprite, e.g. an eat animation. */
 const CHILDREN_TOKEN = "{{children}}";
@@ -18,6 +18,8 @@ const CHILDREN_TOKEN = "{{children}}";
 const PLACEHOLDER = /\{\{\s*([a-zA-Z_][\w]*)\s*\}\}/g;
 /** A placeholder filled with a value, not with the renderer's own markup. */
 export const FILLED = /\{\{\s*(?!children\s*\}\})[a-zA-Z_]\w*\s*\}\}/;
+/** One filled with a value that can differ from one figure to the next. */
+const PER_FIGURE = /\{\{\s*(?!(children|keyTimes|dur)\s*\}\})[a-zA-Z_]\w*\s*\}\}/;
 
 /** The names the renderer fills in itself. A theme's vars and series cannot use them. */
 export const RESERVED = ["children", "keyTimes", "dur"];
@@ -100,7 +102,7 @@ export function resolveSprites(
     if (inProgress.has(name)) {
       throw new Error(`sprite "${name}" derives from itself (circular "from" chain)`);
     }
-    if (!Object.prototype.hasOwnProperty.call(specs, name)) throw new Error(`unknown sprite: "${name}"`);
+    if (!Object.prototype.hasOwnProperty.call(specs, name)) throw new Error(`unknown sprite: "${truncate(name)}"`);
     const spec = specs[name];
     if (!spec || typeof spec !== "object") throw new Error(`sprite "${name}" must be a table with "file", "inline" or "from"`);
     if (spec.from !== undefined && typeof spec.from !== "string") throw new Error(`sprite "${name}": "from" must name a sprite`);
@@ -179,7 +181,7 @@ function fromSource(name: string, spec: SpriteSpec, options: ResolveSpriteOption
   const viewBox = spec.viewBox === undefined ? parsed.viewBox : readViewBox(spec.viewBox);
   if (spec.viewBox !== undefined && viewBox === undefined) {
     throw new Error(
-      `sprite "${name}" has a viewBox that is not four numbers with a width and height above 0: ${JSON.stringify(spec.viewBox)}`
+      `sprite "${name}" has a viewBox that is not four numbers with a width and height above 0: ${truncate(JSON.stringify(spec.viewBox))}`
     );
   }
 
@@ -205,16 +207,11 @@ function fromSource(name: string, spec: SpriteSpec, options: ResolveSpriteOption
   if (setsNothing) own.warnings.push(...fromTag.warnings); // what was taken off the tag is still said
   const inner = clean(setsNothing ? parsed.inner : `${tag}>${parsed.inner}</g>`, own);
 
-  // A symbol is one drawing shared by every cell, so nothing can be filled into it.
-  const unfilled = needsSymbol ? inner.match(PLACEHOLDER)?.[0] : undefined;
-  if (unfilled) {
-    own.warnings.push(`${unfilled} is left as it is: placeholders are only filled in "inline" markup that has no viewBox`);
-  }
   if (spec.file !== undefined && viewBox === undefined) {
     own.warnings.push(`the file has no viewBox and no width and height to go by, so it is read as ${cellSize} by ${cellSize} units: add a viewBox`);
   }
   // Typed-in markup is pasted once for each figure, ids and all, and a url(#id) finds the first of them.
-  if (!needsSymbol && FILLED.test(inner) && /[ \t\n\r]id="/.test(inner)) {
+  if (!needsSymbol && PER_FIGURE.test(inner) && /[ \t\n\r]id="/.test(inner) && /url\(#|href="#/.test(inner)) {
     own.warnings.push(
       "every figure drawn with this sprite shares its ids, so a gradient, clip path or filter reached by url(#…) shows the first figure's values: put the {{placeholder}} on the shape itself"
     );
@@ -232,6 +229,14 @@ function fromSource(name: string, spec: SpriteSpec, options: ResolveSpriteOption
     );
   }
 
+  // Some web pages run what stands between {{ and }} (AngularJS, Vue), and a chart may be pasted into one. Only a
+  // placeholder may hold them, and it is filled in. A symbol is one drawing shared by every cell: nothing is filled into it.
+  if ((needsSymbol ? inner : inner.replace(PLACEHOLDER, "")).includes("{{")) {
+    throw new Error(
+      `sprite "${name}" holds a "{{" that is never filled in, and some web pages run what stands between {{ and }}: ` +
+        `{{placeholders}} are filled in only in "inline" markup that has no viewBox`
+    );
+  }
   // What goes in there is markup, which cannot sit inside a tag.
   if (/<[^<>]*\{\{\s*children\s*\}\}/.test(inner)) {
     throw new Error(`sprite "${name}": {{children}} has to stand between tags, not inside one`);
@@ -337,14 +342,14 @@ function reportWarnings(name: string, warnings: string[], report?: SanitizeRepor
 /** Refuses a series that could not be filled into a placeholder, where theme.json is read. */
 function checkSeries(name: string, series: SpriteSpec["series"]): void {
   for (const [key, table] of Object.entries(series ?? {})) {
-    if (RESERVED.includes(key)) throw new Error(`sprite "${name}": series "${key}": the renderer fills in {{${key}}} itself, so a series cannot be called that`);
+    if (RESERVED.includes(key)) throw new Error(`sprite "${name}": series "${key}": the renderer fills in {{${key}}} itself, so a series cannot be called that`); // a short name
     // A direction left out would leave a gap in the list of steps, and a browser drops an animation with one.
     if (!table || typeof table !== "object" || DIRECTIONS.some((direction) => table[direction] === undefined)) {
-      throw new Error(`sprite "${name}": series "${key}" must give a value for each direction: right, left, up and down`);
+      throw new Error(`sprite "${name}": series "${truncate(key)}" must give a value for each direction: right, left, up and down`);
     }
     for (const [direction, value] of Object.entries(table)) {
       const problem = valueProblem(value);
-      if (problem) throw new Error(`sprite "${name}": series "${key}" for "${direction}" ${problem}`);
+      if (problem) throw new Error(`sprite "${name}": series "${truncate(key)}" for "${direction}" ${problem}`);
     }
   }
 }
@@ -386,19 +391,37 @@ export interface SpriteContext {
 export function renderSprite(sprite: ResolvedSprite, context: SpriteContext = {}): string {
   const children = context.children ?? "";
   let points = 0; // how many {{children}} points the markup has
+  let filled = false;
 
   // One pass: what is filled in is never read again, so no value can make a placeholder, or a {{children}} point, of its own.
+  // A {{children}} point is marked with a character no markup holds, and the renderer's markup goes there last.
   let markup = sprite.markup.replace(PLACEHOLDER, (all, key: string) => {
-    if (key !== "children") return valueFor(sprite, key, context);
-    points++;
-    return children;
+    if (key === "children") {
+      points++;
+      return HOLE;
+    }
+    filled = true;
+    return valueFor(sprite, key, context);
   });
+  // A value can start a setting of its own in a style, or name an element in a begin: those are checked again.
+  if (filled) {
+    markup = markup.replace(REFILLED, (all, space: string, name: "style" | "begin" | "end", value: string) => {
+      const kept = refilled(name, value);
+      return kept === undefined ? "" : `${space}${name}="${kept}"`;
+    });
+  }
+  markup = markup.split(HOLE).join(children);
 
   // A sprite that declares no point is wrapped in a group, so the injected animation still applies to the whole drawing.
   if (points === 0 && children) markup = `<g>${children}${markup}</g>`;
   if (sprite.transform) markup = `<g transform="${sprite.transform}">${markup}</g>`;
   return markup;
 }
+
+/** Marks a {{children}} point while values are filled in. Markup never holds it: XML does not allow it. */
+const HOLE = "\u0000";
+/** The attributes of typed-in markup a filled-in value can change the meaning of, as the cleaner writes them. */
+const REFILLED = /([ \t\n\r])(style|begin|end)="([^"]*)"/g;
 
 /** Positions a sprite instance at an absolute point in the output. */
 export function placeSprite(
@@ -421,7 +444,7 @@ function valueFor(sprite: ResolvedSprite, key: string, context: SpriteContext): 
   const found = table && context.series ? context.series(table) : own(context.vars);
   if (found === undefined) {
     throw new Error(
-      `sprite "${sprite.name}" references {{${key}}}, which the theme does not define ` +
+      `sprite "${sprite.name}" references {{${truncate(key)}}}, which the theme does not define ` +
         `(add it to the figure's "vars" or the sprite's "series")`
     );
   }
@@ -429,17 +452,13 @@ function valueFor(sprite: ResolvedSprite, key: string, context: SpriteContext): 
   // A list of steps is longer than one value may be, so only the characters are checked here.
   const value = String(found);
   if (!PLAIN_VALUE.test(value)) {
-    throw new Error(`sprite "${sprite.name}": the value for {{${key}}} ${PLAIN_VALUE_HELP} (got ${truncate(JSON.stringify(value))})`);
+    throw new Error(`sprite "${sprite.name}": the value for {{${truncate(key)}}} ${PLAIN_VALUE_HELP} (got ${truncate(JSON.stringify(value))})`);
   }
   return value;
 }
 
 function slug(name: string): string {
   return name.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "sprite";
-}
-
-function truncate(text: string): string {
-  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 }
 
 function round(value: number): number {

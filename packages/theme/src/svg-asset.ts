@@ -75,6 +75,13 @@ const GROUP_RULES = new Set(["media", "supports"]);
 /** `@keyframes`, and the same under a browser's own prefix. */
 const KEYFRAMES = /^(-[a-z]+-)?keyframes$/;
 
+/**
+ * Properties that set or read a name the whole page shares: counters, scroll and view timelines, anchors,
+ * view transitions. Scoping a rule to the sprite does not hold such a name in.
+ */
+const PAGE_WIDE =
+  /(^|[;{\s])(counter-(increment|set|reset)|view-transition-name|(scroll|view)-timeline(-name)?|timeline-scope|animation-timeline|anchor-(name|scope)|position-anchor|animation-trigger|timeline-trigger(-name)?|trigger-scope)\s*:/i;
+
 /** Quoted text in CSS. It ends on the line it starts on. */
 const CSS_STRING = /"[^"\n\r\f]*"|'[^'\n\r\f]*'/g;
 
@@ -87,8 +94,15 @@ const FRAGMENT = /^#[\p{L}\p{M}\p{N}_:.\/-]+$/u;
 /** An id as a selector writes it. There it ends at a "." or ":", which start a class or a state: "#badge.on:hover". */
 const ID_SELECTOR = /#([\p{L}\p{M}\p{N}_-]+)/gu;
 const PLAIN_NAME = /^[A-Za-z_][\w.-]*$/;
-/** A time as SMIL writes one, with or without a sign and a unit: "2s", "-0.5s", "1:30", "0:01:02.5". */
-const CLOCK = /^[+-]?[ \t\n\r]*(\d+:){0,2}(\d+(\.\d*)?|\.\d+)(h|min|s|ms)?$/i;
+/**
+ * A time with a dot in it that every browser reads as a time: "1.5s", "-0.5s", ".25min", or a clock in
+ * two-digit fields, "00:01.5". Nothing looser: Chrome reads "1.5S" or "0:01.5" as an event on an element,
+ * the one called "1" or "0:01", and Safari reads a number past 38 digits as one too.
+ */
+const CLOCK = /^[ \t\n\r]*([+-][ \t\n\r]*)?(\d{1,15}(\.\d*)?|\.\d+)(h|min|s|ms)?[ \t\n\r]*$/;
+const CLOCK_VALUE = /^[ \t\n\r]*(\d\d:)?[0-5]\d:[0-5]\d(\.\d+)?[ \t\n\r]*$/;
+/** What a begin or end may hold: times, events, "indefinite", {{placeholders}}. No brackets or quotes, and no spaces but the plain ones. */
+const TIMING = /^[\w \t\n\r.:+-]*$/;
 /** Selectors that count elements. A <use> leaves <style>, <defs> and the like out of what it draws, so they count differently there. */
 const COUNTING = /:(nth-|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type)/i;
 /** A `url(…)` and what its brackets hold. No bracket inside, so a long run of unclosed ones is still read only once. */
@@ -114,6 +128,48 @@ const CAPITALS = new Map(
   )
     .split(" ")
     .map((name) => [name.toLowerCase(), name])
+);
+
+/** The roles that say a part of the drawing is a picture, or a part of one. */
+const PICTURE_ROLES = new Set(["img", "image", "group", "presentation", "none", "graphics-document", "graphics-object", "graphics-symbol"]);
+
+/**
+ * The attributes SVG draws with, in lower case. Any other is left out: HTML gives some of them a meaning
+ * on the page around the drawing (tabindex, aria-owns), and so do script libraries the page may load
+ * (data-bs-toggle, hx-get, x-init).
+ */
+const ATTRIBUTES = new Set(
+  (
+    // what every element has, and where it points
+    "id class style lang xml:space xml:lang href xlink:href version baseprofile zoomandpan " +
+    "requiredextensions requiredfeatures systemlanguage " +
+    // shapes and where they are
+    "x y x1 y1 x2 y2 cx cy r rx ry fx fy fr d points pathlength width height viewbox preserveaspectratio transform " +
+    // presentation attributes
+    "alignment-baseline baseline-shift clip clip-path clip-rule color color-interpolation color-interpolation-filters " +
+    "color-profile color-rendering cursor direction display dominant-baseline enable-background fill fill-opacity " +
+    "fill-rule filter flood-color flood-opacity font font-family font-size font-size-adjust font-stretch font-style " +
+    "font-variant font-weight glyph-orientation-horizontal glyph-orientation-vertical image-rendering isolation kerning " +
+    "letter-spacing lighting-color marker marker-end marker-mid marker-start mask mask-type mix-blend-mode opacity " +
+    "overflow paint-order pointer-events shape-rendering stop-color stop-opacity stroke stroke-dasharray " +
+    "stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity stroke-width text-anchor " +
+    "text-decoration text-overflow text-rendering transform-box transform-origin unicode-bidi vector-effect visibility " +
+    "white-space word-spacing writing-mode " +
+    // text
+    "dx dy rotate textlength lengthadjust startoffset method spacing side " +
+    // gradients, patterns, clips, masks and markers
+    "gradientunits gradienttransform spreadmethod offset patternunits patterncontentunits patterntransform " +
+    "clippathunits maskunits maskcontentunits markerunits markerwidth markerheight refx refy orient " +
+    // filters
+    "filterunits primitiveunits in in2 result stddeviation edgemode operator k1 k2 k3 k4 type values tablevalues " +
+    "slope intercept amplitude exponent mode scale xchannelselector ychannelselector basefrequency numoctaves seed " +
+    "stitchtiles surfacescale diffuseconstant specularconstant specularexponent kernelmatrix kernelunitlength order " +
+    "divisor bias targetx targety preservealpha radius azimuth elevation pointsatx pointsaty pointsatz " +
+    "limitingconeangle z " +
+    // animation
+    "attributename attributetype begin dur end min max restart repeatcount repeatdur calcmode keytimes keysplines " +
+    "from to by additive accumulate path keypoints origin"
+  ).split(" ")
 );
 
 /** What only an `<svg>` tag can use. A nested one is written as a group, and so is what the file's own tag carries. */
@@ -188,7 +244,7 @@ export function parseSvgDocument(source: string, report?: SanitizeReport): SvgAs
     report?.warnings.push("the transform on the file's <svg> tag is not applied: put it on a <g> around the drawing");
   }
   // A background is something only the outermost <svg> paints.
-  if (/background(-color)?[ \t\n\r]*:/i.test(attrValue(open, "style") ?? "")) {
+  if (/(^|[;{ \t\n\r])background(-color)?[ \t\n\r]*:/i.test(attrValue(open, "style") ?? "")) {
     report?.warnings.push("the background on the file's <svg> tag is not drawn: put a <rect> behind the drawing");
   }
   // Only an <svg> tag's attributes are carried. "<svg:svg …>" is a tag of another name, and is cleaned as one.
@@ -494,7 +550,7 @@ function outputName(name: string): string {
 /** What to say about an element that is removed, or undefined to say nothing. */
 function removalWarning(name: string): string | undefined {
   if (DESCRIPTIVE.has(name)) return undefined;
-  if (ANIMATIONS.has(name)) return `removed <${name}> element(s) that would change a link, a style or an event handler`;
+  if (ANIMATIONS.has(name)) return `removed <${name}> element(s) that would change something other than how the drawing looks`;
   // Editor extras (sodipodi:namedview, rdf:RDF) go quietly. A drawing element under a prefix does not.
   if (name.includes(":") && !ALLOWED_ELEMENTS.has(name.slice(name.indexOf(":") + 1))) return undefined;
   return `removed <${name}> element(s)`;
@@ -508,9 +564,7 @@ function isKept(tag: { name: string; attributes: Attribute[] }): boolean {
   for (const { name, value } of tag.attributes) {
     if (name.toLowerCase() !== "attributename") continue;
     const target = value.trim().toLowerCase();
-    if (!/^[a-z][a-z0-9-]*$/.test(target) || target === "href" || target === "style" || target.startsWith("on")) {
-      return false;
-    }
+    if (!ATTRIBUTES.has(target) || ["href", "xlink:href", "style", "id"].includes(target)) return false;
   }
   return true;
 }
@@ -563,9 +617,20 @@ function cleanAttribute(element: string, name: string, value: string, cleaning: 
     warn("removed inline event handler");
     return undefined;
   }
-
-  // Labels an editor leaves behind, like data-name="Layer 1 (copy)". Nothing draws from them.
-  if (name.startsWith("data-") || name.startsWith("aria-")) return value;
+  // What a screen reader says about the drawing. None of these points anywhere. A role may only say that something is a
+  // picture: as a button, a link or an alert, a figure would pass for a part of the page.
+  if (name === "aria-label" || name === "aria-hidden") return value;
+  if (name === "role") {
+    if (PICTURE_ROLES.has(value.trim().toLowerCase())) return value;
+    warn(`removed the role ${truncate(value)}: a drawing may only say it is a picture`);
+    return undefined;
+  }
+  // Labels an editor leaves behind, like data-name="Layer 1 (copy)". Nothing draws from them, and a script on the page might act on them.
+  if (name.startsWith("data-")) return undefined;
+  if (!ATTRIBUTES.has(name)) {
+    warn(`removed the attribute ${truncate(name)}: SVG does not draw with it`);
+    return undefined;
+  }
 
   if (outputName(element) === "g" && VIEWPORT.has(name)) return undefined;
 
@@ -598,14 +663,15 @@ function cleanAttribute(element: string, name: string, value: string, cleaning: 
 
   // Ids are renamed, and the name an animation waits for is not: SMIL reads the "-" in a renamed id as a minus.
   // "wheel.end" names an id, "1.5s" is a time.
-  // What waits for an id is written as "indefinite", which is how long it would wait, and names nothing outside the sprite.
-  // A part with a dot that is not a time ("1.5s", "0:01.5") names an element, whatever follows the dot.
+  // A part that waits for another element is taken out, and so is one that is not plainly a time or an event,
+  // a {{placeholder}} among them: filled in, it could name an element. When nothing is left, the animation waits.
   if (name === "begin" || name === "end") {
-    const times = value.split(";").filter((part) => !part.includes(".") || CLOCK.test(part.trim()));
-    if (times.length < value.split(";").length) {
+    const { kept, odd, waits } = sortTiming(value);
+    if (waits.length > 0) {
       warn(`an animation waits for another element by its id, which never happens here because ids are renamed: ${name}="${truncate(value)}" (use a time instead)`);
-      value = times.join(";").trim() || "indefinite";
     }
+    if (odd.length > 0) warn(`removed what is neither a time nor an event from ${name}: ${truncate(odd.join(";"))}`);
+    value = kept.join(";").trim() || "indefinite";
   }
 
   // A comment is cut out of what is written, not only of what is checked: one
@@ -622,6 +688,48 @@ function cleanAttribute(element: string, name: string, value: string, cleaning: 
     return name === "begin" ? "indefinite" : undefined;
   }
   return written;
+}
+
+/**
+ * The parts of a begin or end: those that stay, those that are not plainly a time or an event, and those that
+ * wait for another element. A {{placeholder}} counts as a number here; what it is filled with is checked again
+ * then, by refilled().
+ */
+function sortTiming(value: string): { kept: string[]; odd: string[]; waits: string[] } {
+  const sorted = { kept: [] as string[], odd: [] as string[], waits: [] as string[] };
+  for (const part of value.split(";")) {
+    const read = part.replace(PLACEHOLDER, "0");
+    if (!TIMING.test(read)) sorted.odd.push(part);
+    else if (waitsElsewhere(read)) sorted.waits.push(part);
+    else sorted.kept.push(part);
+  }
+  return sorted;
+}
+
+/**
+ * An attribute of typed-in markup, checked again once a figure's values are in it. A value holds no bracket,
+ * quote or colon, but with a ";" it can start a setting of its own in a style ("{{c}}: 41" filled with
+ * "red; counter-set"), and with a dot it can name an element in a begin ("host.go"). Takes and gives the value
+ * as it is written in the markup. Undefined leaves the attribute out.
+ */
+export function refilled(name: "style" | "begin" | "end", written: string): string | undefined {
+  if (name === "style") {
+    const css = written.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    return cssProblem(cut(css, "/*", "*/", " ")) ? undefined : written;
+  }
+  return sortTiming(written).kept.join(";").trim() || "indefinite";
+}
+
+/**
+ * Whether a part of a begin or end may wait for another element. A dot is what names one ("wheel.end"), so a
+ * part with none waits for nothing else, and a time ("1.5s") holds one that names nothing. An event on the
+ * element itself may be followed by a time, "click+0.5s": its dot is in the time. Anything else with a dot goes,
+ * as "1.5S" or "0:01.5" do: a browser reads them as an event on the element called "1" or "0:01".
+ */
+function waitsElsewhere(part: string): boolean {
+  if (!part.includes(".") || CLOCK.test(part) || CLOCK_VALUE.test(part)) return false;
+  const at = part.includes("+") ? part.indexOf("+") : part.indexOf("-");
+  return at < 0 || part.slice(0, at).includes(".") || !CLOCK.test(part.slice(at + 1));
 }
 
 /**
@@ -642,6 +750,9 @@ function placeholderProblem(css: string): string | undefined {
 /** Why a piece of CSS, with its comments already cut out, cannot be kept. Undefined when it can. */
 function cssProblem(css: string): string | undefined {
   if (css.includes("\\")) return "it uses a backslash escape";
+
+  // A sprite could renumber the page's headings, or stop its scroll animations.
+  if (PAGE_WIDE.test(css)) return "it sets or reads a name the whole page shares (a counter, timeline, anchor or view transition)";
 
   // A name followed by a bracket, unless it is the name of an at-rule: "@media (…)".
   // Quoted text is only text: a font called "Noto Sans (Display)" calls nothing.
@@ -691,8 +802,8 @@ function rewriteUrlRefs(css: string, cleaning: Cleaning): string {
   const written = css.replace(URL_REF, (all, inside: string) => {
     const target = urlTarget(inside) ?? "";
     if (FRAGMENT.test(target)) return `url(#${rename(target.slice(1))})`;
-    if (ALLOWED_URI.test(target)) return all;
-    const what = target.startsWith("#") ? "to an id that is not a plain name" : "that is neither an #id nor an embedded image";
+    // A picture in a url() is a cursor or a mask, and a cursor is drawn over the page. Pictures go in <image href>.
+    const what = target.startsWith("#") ? "to an id that is not a plain name" : "that is not an #id in the drawing";
     warn(`removed a url() ${what}: ${truncate(target)}`);
     return "none";
   });
@@ -880,7 +991,8 @@ function ruleProblem(head: string, body: string, atRule: string | undefined): st
 }
 
 /** Shortened for a message, and without characters that would move a terminal's cursor. */
-function truncate(value: string): string {
+/** Text from a theme, shortened and on one line, for a message. A name from theme.json can be as long as the file. */
+export function truncate(value: string, most = 60): string {
   const plain = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
-  return plain.length > 60 ? `${plain.slice(0, 57)}…` : plain;
+  return plain.length > most ? `${plain.slice(0, most - 1)}…` : plain;
 }

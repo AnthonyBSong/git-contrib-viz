@@ -16,7 +16,10 @@ Reading stops at the first thing that does not fit this shape.
 import ast
 import difflib
 import inspect
+import io
 import json
+import re
+import tokenize
 import warnings
 
 from gitviz_dsl import nodes
@@ -40,6 +43,9 @@ LARGEST_NUMBER = 10 ** 15
 
 def parse(source):
     """Reads script text into a Theme node, or raises CompilerError."""
+    start = _first_formatted_string(source)
+    if start:
+        raise CompilerError(start[0], start[1] + 1, ALLOWED)
     try:
         # Python only warns about text like "a\\d". Treat it as the mistake it is.
         with warnings.catch_warnings():
@@ -66,6 +72,36 @@ def parse(source):
     if theme is None:
         raise CompilerError(0, 0, 'the script has no "theme = Theme(...)"')
     return theme
+
+
+# The letters in front of a quote that start an f-string (or a t-string), when they stand on their own.
+FORMATTED_START = re.compile(r"(?<![\w])[rRbBuU]*[fFtT][rRbB]*[\"']")
+
+
+def _first_formatted_string(source):
+    """Where the script's first f-string starts, as (line, column), or None.
+
+    The language has none. They are found from the tokens, before the script is
+    parsed, because some Pythons take a minute and gigabytes of memory to parse
+    a few hundred kilobytes of odd ones. A script that cannot be split into
+    tokens is left for ast.parse to explain.
+    """
+    starts = {getattr(tokenize, name) for name in ("FSTRING_START", "TSTRING_START") if hasattr(tokenize, name)}
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            # Before Python 3.12 an f-string is one STRING token, with an f among the letters in front of it.
+            prefix = re.match(r"[A-Za-z]*", token.string).group().lower()
+            if token.type in starts or (token.type == tokenize.STRING and "f" in prefix):
+                return token.start
+        return None
+    except (tokenize.TokenError, SyntaxError, ValueError, RecursionError, MemoryError):
+        # The tokenizer of Python 3.9 and 3.10 gives up on some lines the parser reads, such as one holding only
+        # spaces and a "\". Then anything that looks like the start of an f-string counts as one, even in a comment.
+        found = FORMATTED_START.search(source)
+        if not found:
+            return None
+        line = source.count("\n", 0, found.start()) + 1
+        return line, found.start() - (source.rfind("\n", 0, found.start()) + 1)
 
 
 def _is_docstring(statement):

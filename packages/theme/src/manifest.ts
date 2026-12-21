@@ -14,13 +14,15 @@ import type {
   FigureSpec,
   Formation,
   ResolvedFigure,
+  ResolvedSprite,
   SpriteMix,
   SpriteVariant,
   Theme,
   ThemeManifest,
 } from "./types";
+import { createHash } from "crypto";
 import { FILLED, RESERVED, resolveSprites, valueProblem, type SpriteLoader } from "./sprite";
-import { isXmlText, type SanitizeReport } from "./svg-asset";
+import { isXmlText, truncate, type SanitizeReport } from "./svg-asset";
 
 export const DEFAULT_LAYOUT = {
   cellSize: 14,
@@ -39,6 +41,9 @@ const DEFAULT_FOLLOWER_SPACING = 4;
 /** A theme's id is written into every id of its artwork, so it is kept short. */
 const LONGEST_ID = 64;
 
+/** The name is one line: a title, and what --list-themes shows. */
+const LONGEST_NAME = 200;
+
 /** More figures than this is not a train any more, and each one is drawn on every step. */
 const MOST_FOLLOWERS = 100;
 
@@ -48,7 +53,7 @@ const LARGEST_NUMBER = 10000;
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 
 /** A colour the page background may be: `#rgb`, `#rrggbb` (with or without alpha), or a colour word. */
-const COLOUR_PATTERN = /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|[a-z]+)$/i;
+const COLOUR_PATTERN = /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|[a-z]{1,30})$/i;
 
 export interface ResolveThemeOptions {
   /** Where the manifest came from, for error messages: a directory or `built-in`. */
@@ -79,7 +84,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     }
   }
   if (manifest.schemaVersion !== 1) {
-    fail(`unsupported schemaVersion ${JSON.stringify(manifest.schemaVersion)} (expected 1)`);
+    fail(`unsupported schemaVersion ${quote(manifest.schemaVersion)} (expected 1)`);
   }
   if (typeof manifest.id !== "string" || !ID_PATTERN.test(manifest.id) || manifest.id.length > LONGEST_ID) {
     const got = typeof manifest.id === "string" ? JSON.stringify(manifest.id.slice(0, 80)) : typeof manifest.id;
@@ -87,9 +92,11 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
   }
   if (typeof manifest.name !== "string" || manifest.name.trim() === "") fail(`"name" is required`);
   // The name is printed in logs and written into the SVG's title.
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(manifest.name) || !isXmlText(manifest.name)) {
-    fail(`"name" must be one line of plain text`);
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(manifest.name) || !isXmlText(manifest.name) || manifest.name.length > LONGEST_NAME) {
+    fail(`"name" must be one line of plain text, at most ${LONGEST_NAME} characters`);
   }
+  // Some web pages run what stands between {{ and }}, and the name is the chart's title.
+  if (manifest.name.includes("{{")) fail(`"name" may not hold "{{": some web pages run what stands between {{ and }}`);
 
   const layout = {
     cellSize: positive(manifest.layout?.cellSize, DEFAULT_LAYOUT.cellSize, "layout.cellSize", fail),
@@ -111,7 +118,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
   const background = { ...DEFAULT_BACKGROUND, ...given };
   for (const scheme of ["dark", "light"] as const) {
     if (typeof background[scheme] !== "string" || !COLOUR_PATTERN.test(background[scheme])) {
-      fail(`background.${scheme} must be a colour like "#0d1117" or "black" (got ${JSON.stringify(background[scheme])})`);
+      fail(`background.${scheme} must be a colour like "#0d1117" or "black" (got ${quote(background[scheme])})`);
     }
   }
 
@@ -131,12 +138,10 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
 
   let sprites;
   try {
-    sprites = resolveSprites(manifest.sprites, {
-      cellSize: layout.cellSize,
-      idPrefix: idPrefix(manifest.id),
-      loader,
-      report: options.report,
-    });
+    sprites = ownIds(
+      manifest,
+      resolveSprites(manifest.sprites, { cellSize: layout.cellSize, idPrefix: idPrefix(manifest.id), loader, report: options.report })
+    );
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
   }
@@ -144,16 +149,20 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
   const requireSprite = (name: unknown, field: string): string => {
     if (typeof name !== "string" || name === "") fail(`${field} must name a sprite`);
     if (!sprites[name as string]) {
-      fail(`${field} refers to unknown sprite "${name}" (declared: ${Object.keys(sprites).join(", ")})`);
+      fail(`${field} refers to unknown sprite "${truncate(name as string)}" (declared: ${truncate(Object.keys(sprites).join(", "), 300)})`);
     }
     return name as string;
   };
 
   // A cell has no vars and no heading: it fills in only {{children}}. Said when the theme is read, on every calendar.
+  // Each sprite is read once, however many times a list names it.
+  const fitForCells = new Set<string>();
   const cellSprite = (name: unknown, field: string): string => {
     const found = requireSprite(name, field);
+    if (fitForCells.has(found)) return found;
     const token = sprites[found].kind === "inline" ? sprites[found].markup.match(FILLED)?.[0] : undefined;
-    if (token) fail(`${field}: sprite "${found}" holds ${token}, which only a figure fills in; a cell fills in only {{children}}`);
+    if (token) fail(`${field}: sprite "${found}" holds ${truncate(token)}, which only a figure fills in; a cell fills in only {{children}}`);
+    fitForCells.add(found);
     return found;
   };
 
@@ -174,7 +183,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
       }
       if (entry.weight !== undefined) fail(`${at} sets both "weight" and "count" — pick one`);
       if (!Number.isInteger(entry.count) || entry.count < 0) {
-        fail(`${at}.count must be a whole number ≥ 0 (got ${JSON.stringify(entry.count)})`);
+        fail(`${at}.count must be a whole number ≥ 0 (got ${quote(entry.count)})`);
       }
       return { sprite, count: entry.count };
     });
@@ -194,7 +203,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
   if (manifest.collectibles.bonus) {
     const rate = manifest.collectibles.bonus.rate;
     if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 1) {
-      fail(`collectibles.bonus.rate must be a fraction between 0 and 1 (got ${JSON.stringify(rate)})`);
+      fail(`collectibles.bonus.rate must be a fraction between 0 and 1 (got ${quote(rate)})`);
     }
     bonus = { sprite: resolveMix(manifest.collectibles.bonus.sprite, "collectibles.bonus.sprite"), rate };
 
@@ -202,7 +211,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     if (effect) {
       const at = "collectibles.bonus.effect";
       if (!Number.isInteger(effect.duration) || effect.duration < 1) {
-        fail(`${at}.duration must be a whole number of steps ≥ 1 (got ${JSON.stringify(effect.duration)})`);
+        fail(`${at}.duration must be a whole number of steps ≥ 1 (got ${quote(effect.duration)})`);
       }
       if (!effect.swap || typeof effect.swap !== "object" || Array.isArray(effect.swap) || Object.keys(effect.swap).length === 0) {
         fail(`${at}.swap must name at least one sprite to swap, like { "ghost": "ghost_scared" }`);
@@ -266,14 +275,14 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
       if (sprite.kind !== "inline") continue;
       for (const [, key] of sprite.markup.matchAll(/\{\{\s*([a-zA-Z_]\w*)\s*\}\}/g)) {
         if (RESERVED.includes(key) || own(figure.vars, key) || own(sprite.series, key)) continue;
-        fail(`${field}: sprite "${name}" references {{${key}}}, which the theme does not define (add it to the figure's "vars" or the sprite's "series")`);
+        fail(`${field}: sprite "${name}" references {{${truncate(key)}}}, which the theme does not define (add it to the figure's "vars" or the sprite's "series")`);
       }
     }
   });
 
   const defaultFormation = manifest.defaultFormation ?? (followers.length > 0 ? "train" : "single");
   if (defaultFormation !== "single" && defaultFormation !== "train") {
-    fail(`"defaultFormation" must be "single" or "train" (got ${JSON.stringify(defaultFormation)})`);
+    fail(`"defaultFormation" must be "single" or "train" (got ${quote(defaultFormation)})`);
   }
 
   return {
@@ -292,6 +301,42 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     followers,
     defaultFormation,
   };
+}
+
+/** A value from theme.json as a message quotes it: written as JSON, and shortened. */
+function quote(value: unknown): string {
+  return truncate(String(JSON.stringify(value)));
+}
+
+/**
+ * Makes every id in the artwork the theme's own. The id from theme.json alone is
+ * not: another theme can give the same one, and a page that shows both charts
+ * would let each reach into the other, through its style rules and its <use>.
+ * A hash of what the theme holds goes into every id, after the theme's id.
+ * It is put in by replacing the one prefix every generated id starts with, and
+ * is letters and digits only, so it changes no meaning.
+ */
+function ownIds(manifest: ThemeManifest, sprites: Record<string, ResolvedSprite>): Record<string, ResolvedSprite> {
+  // A sprite made "from" another shares its drawing, the same string. Each drawing is read once, and renamed once,
+  // so that they share one again.
+  const drawings = new Set<string>();
+  for (const sprite of Object.values(sprites)) drawings.add(sprite.symbolDefs ?? sprite.markup);
+  const hash = createHash("sha256").update(JSON.stringify(manifest));
+  for (const drawing of drawings) hash.update(`\0${drawing}`);
+  const from = `${idPrefix(manifest.id)}-sprite-`;
+  const to = `${idPrefix(manifest.id)}-${hash.digest("hex").slice(0, 16)}-sprite-`;
+  const renamed = new Map<string, string>();
+  const swap = (text: string | undefined): string | undefined => {
+    if (text === undefined) return undefined;
+    if (!renamed.has(text)) renamed.set(text, text.split(from).join(to));
+    return renamed.get(text);
+  };
+
+  const owned: Record<string, ResolvedSprite> = Object.create(null);
+  for (const [name, sprite] of Object.entries(sprites)) {
+    owned[name] = { ...sprite, markup: swap(sprite.markup)!, symbolId: swap(sprite.symbolId), symbolDefs: swap(sprite.symbolDefs) };
+  }
+  return owned;
 }
 
 /**
@@ -328,16 +373,16 @@ function resolveFigure(
 
   const offset = spec.offset ?? defaultOffset;
   if (!Number.isInteger(offset) || offset < 0) {
-    fail(`${field}.offset must be a whole number of steps ≥ 0 (got ${JSON.stringify(spec.offset)})`);
+    fail(`${field}.offset must be a whole number of steps ≥ 0 (got ${quote(spec.offset)})`);
   }
 
   if (spec.vars !== undefined && (!spec.vars || typeof spec.vars !== "object" || Array.isArray(spec.vars))) {
     fail(`${field}.vars must be a table like { "color": "#ff0000" }`);
   }
   for (const [key, value] of Object.entries(spec.vars ?? {})) {
-    if (RESERVED.includes(key)) fail(`${field}.vars.${key}: the renderer fills in {{${key}}} itself, so a var cannot be called that`);
+    if (RESERVED.includes(key)) fail(`${field}.vars.${key}: the renderer fills in {{${key}}} itself, so a var cannot be called that`); // a short name
     const problem = valueProblem(value);
-    if (problem) fail(`${field}.vars.${key} ${problem}`);
+    if (problem) fail(`${field}.vars.${truncate(key)} ${problem}`);
   }
 
   return {
@@ -357,7 +402,7 @@ function positive(
 ): number {
   if (value === undefined) return fallback;
   if (typeof value !== "number" || !(value > 0 && value <= LARGEST_NUMBER)) {
-    fail(`${field} must be a positive number, at most ${LARGEST_NUMBER} (got ${JSON.stringify(value)})`);
+    fail(`${field} must be a positive number, at most ${LARGEST_NUMBER} (got ${quote(value)})`);
   }
   return value;
 }
@@ -370,7 +415,7 @@ function nonNegative(
 ): number {
   if (value === undefined) return fallback;
   if (typeof value !== "number" || !(value >= 0 && value <= LARGEST_NUMBER)) {
-    fail(`${field} must be a number from 0 to ${LARGEST_NUMBER} (got ${JSON.stringify(value)})`);
+    fail(`${field} must be a number from 0 to ${LARGEST_NUMBER} (got ${quote(value)})`);
   }
   return value;
 }

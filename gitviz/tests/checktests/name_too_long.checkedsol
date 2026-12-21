@@ -1,0 +1,2 @@
+2:10 error: name must be one line of plain text, at most 200 characters (got "Zombie Town Zombie Town Zombie Town Zombie Town Zombie Town Zombie Town Zombie …")
+3:32 error: background dark must be a colour like "#0d1117" or "black" (got "darkslategrayishdarkslategrayish")

@@ -12,7 +12,7 @@ import fs from "fs";
 import path from "path";
 import { resolveTheme, type ResolveThemeOptions } from "./manifest";
 import type { SpriteLoader } from "./sprite";
-import type { SanitizeReport } from "./svg-asset";
+import { truncate, type SanitizeReport } from "./svg-asset";
 import type { Theme, ThemeManifest } from "./types";
 import { pacmanTheme } from "./builtin/pacman";
 import { dogsTheme } from "./builtin/dogs";
@@ -244,29 +244,30 @@ export function createDirectoryLoader(dir: string, report?: SanitizeReport): Spr
       if (typeof relativePath !== "string" || relativePath.trim() === "") {
         throw new Error(`sprite "file" must be a non-empty path`);
       }
+      const named = `sprite file "${truncate(relativePath)}"`;
       if (path.isAbsolute(relativePath)) {
-        throw new Error(`sprite file "${relativePath}" must be relative to the theme directory`);
+        throw new Error(`${named} must be relative to the theme directory`);
       }
 
       const resolved = path.resolve(root, relativePath);
       if (resolved !== root && !resolved.startsWith(root + path.sep)) {
-        throw new Error(`sprite file "${relativePath}" escapes the theme directory`);
+        throw new Error(`${named} escapes the theme directory`);
       }
       if (path.extname(resolved).toLowerCase() !== ".svg") {
-        throw new Error(`sprite file "${relativePath}" must be an .svg file`);
+        throw new Error(`${named} must be an .svg file`);
       }
 
       let stat: fs.Stats;
       try {
         stat = fs.statSync(resolved);
       } catch {
-        throw new Error(`sprite file "${relativePath}" not found in ${root}`);
+        throw new Error(`${named} not found in ${root}`);
       }
-      if (!stat.isFile()) throw new Error(`sprite file "${relativePath}" is not a file`);
-      const real = realPathInside(root, resolved, `sprite file "${relativePath}"`);
+      if (!stat.isFile()) throw new Error(`${named} is not a file`);
+      const real = realPathInside(root, resolved, `${named}`);
       if (stat.size > MAX_SPRITE_BYTES) {
         throw new Error(
-          `sprite file "${relativePath}" is ${formatBytes(stat.size)}, over the ` +
+          `${named} is ${formatBytes(stat.size)}, over the ` +
             `${formatBytes(MAX_SPRITE_BYTES)} limit`
         );
       }

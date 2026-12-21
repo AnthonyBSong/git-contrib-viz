@@ -1,0 +1,2 @@
+2:10 error: name may not hold "{{": some web pages run what stands between {{ and }}
+5:28 error: sprite "blob": svg markup holds a "{{" that is not a {{placeholder}}, and some web pages run what stands between {{ and }}

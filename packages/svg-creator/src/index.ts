@@ -181,7 +181,7 @@ ${defs}
   const xlink = content.includes("xlink:href") ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"${xlink}
-     viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
+     viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" style="contain: style">
 ${content}`;
 }
 

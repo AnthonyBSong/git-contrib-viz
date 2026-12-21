@@ -284,8 +284,11 @@ theme is read, and so is every name a figure's sprites ask for, in either
 formation and after a bonus too.
 Placeholders are filled in `inline` markup that has no `viewBox`: that markup is
 pasted fresh into every cell. A drawing with a `viewBox`, and every `file`, is
-written once and shared by all the cells that use it, so a `{{name}}` in one is
-left as it is and reported.
+written once and shared by all the cells that use it, so a `{{name}}` in one
+would never be filled in. Such a sprite is refused, and so is any other `{{`
+that is not a placeholder, in a drawing or in the theme's `name`: some web pages
+(AngularJS, Vue) run what stands between `{{` and `}}`, and a chart may be pasted
+into one.
 
 An unresolved placeholder is an error naming the sprite and the token, not a silently
 broken drawing. So is a value that holds anything but letters, digits, spaces and
@@ -297,7 +300,11 @@ Because a value arrives after the cleaning, a placeholder may not stand where a
 value could change what the markup means. It may not touch the name of a function
 (`rotate({{angle}})` is fine, `{{f}}(1)` and `rg{{b}}(…)` are not) or sit between
 the `/` and `*` of a comment mark; an attribute that does either is removed. A
-placeholder in `href` or inside `url(…)` is removed with the reference. What is
+placeholder in `href` or inside `url(…)` is removed with the reference. A `style`,
+`begin` or `end` is checked again once a figure's values are in it: a value with a
+`;` could start a setting of its own (`fill: {{c}}` filled with `red; counter-set`),
+and one with a dot could name an element in a `begin`. What fails is left out. So
+`begin="-{{phase}}s"` can start each figure at its own time. What is
 filled in is not read again, so a value cannot complete a placeholder of its
 own: `{{{{a}}}}` filled with `x` is the text `{{x}}`. One sprite may hold 200
 placeholders, `{{children}}` included.
@@ -323,10 +330,19 @@ tags, keeps the parts it knows to be harmless, and writes those out again itself
   `<desc>`, `<metadata>` and editor extras such as `sodipodi:namedview` go without
   a warning. A nested `<svg>` is kept as a plain group. An `<a>` stays where it is
   and loses its address, so it no longer links anywhere.
-- `on*` event handlers, `xmlns` declarations and attributes from other namespaces
-  (`inkscape:label`, `xml:base`) are removed, the last two without a warning. `xlink:href`,
-  `xml:space` and `xml:lang` stay. `data-*` and `aria-*` attributes are kept as
-  they are. An event handler is reported.
+- Only the attributes SVG draws with are kept: shapes, positions, presentation
+  attributes (`fill`, `stroke-width`, `opacity`…), text, gradients, filters,
+  animation, and `id`, `class`, `style`, `href`, `xlink:href`, `xml:space`,
+  `xml:lang`, `aria-label`, `aria-hidden`, and a `role` that says the part is a
+  picture (`img`, `group`, `presentation`, `none`, `graphics-symbol`…): as a
+  `button`, a `link` or an `alert` a figure would pass for a part of the page.
+  Any other attribute is removed: HTML
+  gives some a meaning on the page around the drawing (`tabindex`, `autofocus`,
+  `aria-owns`, `popovertarget`), and so do script libraries the page may load
+  (`data-bs-toggle`, `hx-get`, `x-init`). An event handler or an unknown attribute
+  is reported. `data-*` labels an editor leaves, `xmlns` declarations and
+  attributes from other namespaces (`inkscape:label`, `xml:base`) go without a
+  warning. An animation may change only an attribute that is kept, and not `id`.
 - An attribute's name has to be spelled the way SVG spells it: `fill`, `viewBox`,
   `xlink:href`. Opened as a file, a drawing does nothing with `FILL` or `viewbox`,
   and pasted into a web page it would. Such an attribute is removed without a
@@ -336,26 +352,45 @@ tags, keeps the parts it knows to be harmless, and writes those out again itself
 - References must point inside the drawing. `href`/`xlink:href` targets that are
   not a `#fragment` are dropped, and a `url()` that points anywhere else is
   replaced by `none` — so no remote images, no tracking pixels, no `javascript:`.
-  Base64 `data:image/*` URIs of PNG, JPEG, GIF and WebP are allowed. An animation
+  Base64 `data:image/*` URIs of PNG, JPEG, GIF and WebP are allowed in `href`
+  (an `<image>`, a `<pattern>` fill), not in a `url()`: a picture there is a
+  pointer or a mask, and a pointer is drawn over the page. An animation
   may not change `href`, `style` or an event handler.
+- A drawing may not change the page it is pasted into. CSS that sets or reads a
+  name the whole page shares is removed, however a rule is scoped: counters
+  (`counter-increment`, `counter-set`, `counter-reset`), scroll and view
+  timelines (`scroll-timeline`, `view-timeline`, `timeline-scope`,
+  `animation-timeline`), anchors (`anchor-name`, `position-anchor`), animation
+  triggers and `view-transition-name`. The chart's own `<svg>` also keeps
+  counters to itself (`contain: style`). A `cursor` by name (`pointer`,
+  `crosshair`) is kept.
 - CSS may only call ordinary functions: colours (`rgb()`, `hsl()`, `color-mix()`…),
   transforms, `url(#fragment)`, `var()`, `calc()` and the math functions, shapes
   and filter functions, and in selectors `:not()`, `:is()`, `:nth-child()` and the
   like. An attribute that calls anything else, or uses a backslash escape, is
   removed. So is a `style` attribute with a rule (`{ }`) inside it. A `/* comment */`
   in an attribute is cut out.
-- Every `id` is prefixed with the sprite's name, and so is every reference in
-  `href` and `url()`, whether or not the drawing declares the id it names. Two
-  sprites that both define `#gradient1` do not steal each other's paint, and no
-  sprite can point at something outside itself. A selector's `#id` is rewritten
+- Every `id` is prefixed with the theme's id, a hash of everything the theme
+  holds and the sprite's name, and so is every reference in `href` and `url()`,
+  whether or not the drawing declares the id it names. Two sprites that both
+  define `#gradient1` do not steal each other's paint, and no sprite can point at
+  something outside itself: not even at a chart from another theme with the same
+  id and sprite names, pasted into the same page. The same theme gives the same
+  ids every time. A selector's `#id` is rewritten
   when the drawing declares that id. An id has to be a plain name: letters,
   digits and `_ : . / -`. Any other is removed, and so is a reference to one. One
   reference cannot be rewritten: an animation that waits for another element by
   its id (`begin="first.end"`, `begin="button.click"`: any part with a dot that is
-  not a time like `1.5s`). That part of `begin` or `end` is taken out and
-  reported, and when nothing is left the attribute is written as `indefinite`,
-  so the animation does not start. Give it a time instead. A `begin` removed for
-  another reason (`accessKey(…)`, `wallclock(…)`) is written as `indefinite` too.
+  not a time). A time is in seconds, minutes or hours like `1.5s`, `-0.5s` or
+  `.25min`, written in lower case with at most 15 digits before the dot, or a
+  clock in two-digit fields like `00:01.5` or `01:30:00.25`. That part of `begin`
+  or `end` is taken out and reported. An event on the animation's own element may
+  be followed by such a time, as in `click+0.5s`. A browser reads `1.5S` or
+  `0:01.5` as an event on the element called `1` or `0:01`, so those are taken
+  out too. So is a part that holds anything but letters, digits, `_ . : + -`,
+  plain spaces and `{{placeholders}}`: `accessKey(…)`, `wallclock(…)`. When
+  nothing is left the attribute is written as `indefinite`, so the animation does
+  not start. Give it a time instead.
 - `<style>` rules are scoped under the sprite's own id, the rules inside `@media`
   and `@supports` included. `:root` and `svg` at the start of a selector mean the
   sprite. `@keyframes` cannot
@@ -378,6 +413,8 @@ tags, keeps the parts it knows to be harmless, and writes those out again itself
   A tag that is not well-formed XML (an attribute without quotes, or a no-break
   space where a space belongs) is not a tag: it comes out as text, which draws
   nothing. Elements may be nested 100 deep; a drawing that goes deeper is refused.
+  The group that carries what the file's `<svg>` tag sets (below) counts as one
+  of the 100.
 - A `viewBox` on the file's `<svg>` is used when it is four plain numbers with a
   width and height above 0. Otherwise the file's `width` and `height` are used,
   as plain numbers or in `px`, `pt`, `pc`, `mm`, `cm` or `in`, and the unread
@@ -392,8 +429,9 @@ tags, keeps the parts it knows to be harmless, and writes those out again itself
   and reported: there it turns the picture about its middle, and on a group it
   would turn it about the corner, out of its cell. Put it on a `<g>` of your own.
   A transform the tag gets from its `style` or from a style rule is not caught
-  this way, and does carry the drawing out of its cell. A background set there is
-  not drawn, and is reported: put a `<rect>` behind the drawing. Where the tag
+  this way, and does carry the drawing out of its cell. A background is not
+  drawn either: put a `<rect>` behind the drawing. One in the tag's `style`
+  attribute is reported; one from a style rule is not. Where the tag
   sets a property as an attribute (`fill="red"`) and a style rule on `svg` or
   `:root` sets it too, the attribute now wins. A root written under a prefix
   (`<svg:svg>`) is a tag of another name, and is removed with its drawing.
@@ -421,10 +459,10 @@ you publish with it.
 Text from `theme.json` gets the same care, and is checked when the theme is
 loaded. The `id` is at most 64 characters. In the ids of the artwork it is written
 with `theme-` in front when it starts with a digit. The `name` is one line of
-plain text.
+plain text, at most 200 characters.
 There are at most 100 followers, and no size, gap, spacing or weight is above
 10000. A background colour must be `#rgb`,
-`#rrggbb` (with or without alpha) or a colour word. A `viewBox` must be four
+`#rrggbb` (with or without alpha) or a colour word of at most 30 letters. A `viewBox` must be four
 numbers. A value filled into a `{{placeholder}}` may hold letters and digits of
 any alphabet, spaces and `# . , ; % + - _`, which covers colours, numbers, lists
 of numbers and words; write a colour as `#ff0000` or `red`, not `rgb(255, 0, 0)`.

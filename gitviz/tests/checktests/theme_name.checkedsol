@@ -1,1 +1,1 @@
-2:10 error: name must be one line of plain text (got "Zombie Town\n::warning::not one line")
+2:10 error: name must be one line of plain text, at most 200 characters (got "Zombie Town\n::warning::not one line")

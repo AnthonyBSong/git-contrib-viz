@@ -228,10 +228,13 @@ works, not a mistake in the theme.
   may hold 200 of them. `children`, `keyTimes` and `dur` are taken: do not use
   them as var or series names. A sprite used for walls, floor, pellet or bonus
   may hold only `{{children}}`. Put a `{{var}}` on the shape itself, not inside a
-  gradient: every figure shares the gradient's id.
-- **What the renderer removes from artwork.** It keeps drawing elements and
-  drops everything else: scripts, links to outside addresses, event handlers,
-  `<title>`, editor extras. Most removals are named in a warning when the
+  gradient: every figure shares the gradient's id. A `{{` that is not a
+  placeholder, or that sits in a file, is an error: some web pages run what
+  stands between `{{` and `}}`. So is one in the theme's `name`.
+- **What the renderer removes from artwork.** It keeps drawing elements and the
+  attributes SVG draws with, and drops everything else: scripts, links to
+  outside addresses, event handlers, `data-*` and other attributes a page's
+  scripts read, `<title>`, editor extras. Most removals are named in a warning when the
   preview is drawn; `<title>` and editor extras go without one.
   If a drawing loses its colours, look for a warning about a removed `<style>`
   block or rule; the list of what is allowed is in `docs/themes.md`. A
@@ -269,8 +272,8 @@ What to check:
   It confirms the formation, the number of bonus items and the length.
 - Open `preview.svg` in a browser to watch it.
 - Without a browser, read the file as text. Its `<defs>` holds one
-  `<symbol id="<id>-sprite-<name>">` per drawing file in use, and each place
-  one is drawn is a `<use href="#<id>-sprite-<name>">`, so a `count=` can be
+  `<symbol id="<id>-<hash>-sprite-<name>">` per drawing file in use, and each
+  place one is drawn is a `<use href="#<id>-<hash>-sprite-<name>">`, so a `count=` can be
   counted. Sections are labelled with comments (Walls, Floor, Collectibles,
   Followers, Leader). A Pac-Man sprite still in use shows up as his markup in
   those sections.

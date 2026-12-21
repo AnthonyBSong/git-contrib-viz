@@ -111,7 +111,8 @@ Two limits to know about:
   also refuses a sprite file that is a link to somewhere outside the theme folder.
   The one thing the checker reads in `svg=` markup is its `{{placeholders}}`,
   with comments cut out and `&#123;` read as the brace it stands for, the way
-  the renderer reads them.
+  the renderer reads them. Any other `{{` is refused, there and in the theme's
+  `name`: some web pages run what stands between `{{` and `}}`.
 
 ## Tests
 
