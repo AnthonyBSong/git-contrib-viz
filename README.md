@@ -10,6 +10,13 @@ Turns your GitHub contribution chart into an animated SVG you can embed in any
 profile README. Pac-Man eating dots with ghosts in tow is the default — and it is
 just one **theme**. Pick another, or bring your own artwork.
 
+![Pac-Man and the dogs on the same contribution calendar](docs/images/pacman-and-dogs.gif)
+
+The same year of contributions in two themes, each a short theme script:
+[Pac-Man](gitviz-dsl/examples/pacman/theme.py) on the left, and on the right
+[a shiba leading the pack](gitviz-dsl/examples/dogs/theme.py) to collect bones
+among light-brown boxes.
+
 ## How it works
 
 1. A GitHub Action fetches your contribution calendar via the GraphQL API.

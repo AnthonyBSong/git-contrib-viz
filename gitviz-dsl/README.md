@@ -10,6 +10,8 @@ gitviz-dsl/
 │  ├─ nodes.py       - the node classes; their arguments are the whole language
 │  └─ __init__.py    - exports them
 ├─ examples/
+│  ├─ pacman/        - the default theme, every drawing written out
+│  ├─ dogs/          - a shiba leads the pack through boxes, collecting bones
 │  ├─ blue-dots/     - Pac-Man with one thing changed
 │  └─ zombie-town/   - new artwork in almost every slot, on placeholder tiles
 └─ README.md

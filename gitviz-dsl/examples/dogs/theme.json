@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "id": "dogs",
+  "name": "Dogs",
+  "description": "A shiba leads the pack through the yard, collecting bones.",
+  "background": {
+    "dark": "#0d1117",
+    "light": "#ffffff"
+  },
+  "sprites": {
+    "box": {
+      "inline": "<rect x=\"1\" y=\"1\" width=\"12\" height=\"12\" rx=\"1.5\"\n    fill=\"#c08a5e\" stroke=\"#5a3424\" stroke-width=\"1.5\"/>"
+    },
+    "yard": {
+      "inline": "<rect x=\"2\" y=\"2\" width=\"10\" height=\"10\" rx=\"2\" fill=\"#161b22\"/>"
+    },
+    "bone": {
+      "file": "sprites/bone.svg",
+      "scale": 0.75
+    },
+    "big-bone": {
+      "file": "sprites/bone.svg"
+    },
+    "shiba": {
+      "file": "sprites/shiba.svg"
+    },
+    "shiba-left": {
+      "from": "shiba",
+      "flipX": true
+    },
+    "corgi": {
+      "file": "sprites/corgi.svg"
+    },
+    "corgi-left": {
+      "from": "corgi",
+      "flipX": true
+    },
+    "dachshund": {
+      "file": "sprites/dachshund.svg"
+    },
+    "dachshund-left": {
+      "from": "dachshund",
+      "flipX": true
+    },
+    "german": {
+      "file": "sprites/german.svg"
+    },
+    "german-left": {
+      "from": "german",
+      "flipX": true
+    }
+  },
+  "terrain": {
+    "wall": "box",
+    "floor": "yard"
+  },
+  "collectibles": {
+    "pellet": "bone",
+    "bonus": {
+      "sprite": "big-bone",
+      "rate": 0.025
+    }
+  },
+  "figures": {
+    "leader": {
+      "sprites": {
+        "right": "shiba",
+        "left": "shiba-left",
+        "up": "shiba",
+        "down": "shiba-left"
+      }
+    },
+    "followers": [
+      {
+        "sprites": {
+          "right": "corgi",
+          "left": "corgi-left",
+          "up": "corgi",
+          "down": "corgi-left"
+        }
+      },
+      {
+        "sprites": {
+          "right": "dachshund",
+          "left": "dachshund-left",
+          "up": "dachshund",
+          "down": "dachshund-left"
+        }
+      },
+      {
+        "sprites": {
+          "right": "german",
+          "left": "german-left",
+          "up": "german",
+          "down": "german-left"
+        }
+      }
+    ],
+    "followerSpacing": 4
+  },
+  "defaultFormation": "train"
+}
