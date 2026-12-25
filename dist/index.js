@@ -25692,8 +25692,7 @@ const generator_1 = __nccwpck_require__(3707);
 /**
  * GitHub Action front-end. Reads inputs, hands them to the shared pipeline and
  * writes the result. Inputs fall back to environment variables so the same code
- * path runs locally, and `theme`/`formation` default to the original Pac-Man train
- * so existing workflows keep producing exactly what they produced before.
+ * path runs locally, and `theme`/`formation` default to the Pac-Man train, as before.
  */
 async function main() {
     const token = core.getInput("github_token") || process.env.GH_TOKEN || "";
@@ -25706,8 +25705,8 @@ async function main() {
         throw new Error("github_token input (or GH_TOKEN env var) is required");
     if (!username)
         throw new Error("github_user_name input (or USERNAME env var) is required");
-    if (formationInput && formationInput !== "single" && formationInput !== "train") {
-        throw new Error(`formation input must be "single" or "train" (got "${formationInput}")`);
+    if (formationInput && formationInput !== "single" && formationInput !== "train" && formationInput !== "split") {
+        throw new Error(`formation input must be "single", "train" or "split" (got "${formationInput}")`);
     }
     if (colorScheme !== "dark" && colorScheme !== "light") {
         throw new Error(`color_scheme input must be "dark" or "light" (got "${colorScheme}")`);
@@ -25724,7 +25723,7 @@ async function main() {
     core.info(`Theme: ${result.theme.name} (${result.theme.id}), formation: ${result.formation}`);
     const counts = (0, generator_1.summarizeGrid)(result.grid);
     core.info(`  Grid: ${result.grid.cols} cols × ${result.grid.rows} rows, ` +
-        `${result.grid.path.length} path steps, ${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`);
+        `${result.steps} path steps, ${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`);
     for (const warning of result.warnings)
         core.warning(warning);
     const dir = path_1.default.dirname(outputPath);
@@ -25776,9 +25775,16 @@ async function generate(options) {
     // The theme decides whether a rare collectible exists at all: no bonus in the
     // manifest means no bonus cells in the grid, which is how the dogs end up
     // eating biscuits and nothing else.
-    const grid = (0, grid_1.buildGrid)(contributions, { bonusRate: theme.collectibles.bonus?.rate ?? 0 });
-    const svg = (0, svg_creator_1.createSvg)(grid, theme, { formation, colorScheme: options.colorScheme });
-    return { svg, theme, grid, formation, contributions, warnings: dedupe(report.warnings) };
+    // In a train the route is planned around the followers trailing the leader, so that none of them meet.
+    const grid = (0, grid_1.buildGrid)(contributions, {
+        bonusRate: theme.collectibles.bonus?.rate ?? 0,
+        followers: formation === "train" ? theme.followers.map((follower) => follower.offset) : [],
+    });
+    // Split routes are planned here once, for the drawing and for its count of steps.
+    const split = formation === "split" ? (0, grid_1.splitRoutes)(grid, 1 + theme.followers.length) : undefined;
+    const svg = (0, svg_creator_1.createSvg)(grid, theme, { formation, colorScheme: options.colorScheme, splitRoutes: split });
+    const steps = (0, grid_1.slowDown)([split ? split[0] ?? [] : grid.path])[0].length;
+    return { svg, theme, grid, formation, steps, contributions, warnings: dedupe(report.warnings) };
 }
 async function fetchCalendar(options) {
     if (!options.token)
@@ -25870,7 +25876,13 @@ async function fetchContributions(username, token) {
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.SHORTEST_LOOP = void 0;
 exports.buildGrid = buildGrid;
+exports.trainOffsets = trainOffsets;
+exports.placeWalls = placeWalls;
+exports.slowDown = slowDown;
+exports.splitRoutes = splitRoutes;
+exports.seededRandom = seededRandom;
 const CARDINAL = [
     { dc: 1, dr: 0, dir: "right" },
     { dc: 0, dr: 1, dir: "down" },
@@ -25878,93 +25890,252 @@ const CARDINAL = [
     { dc: 0, dr: -1, dir: "up" },
 ];
 const MAX_WALL_CLUSTER = 8;
+/**
+ * The most steps back a route keeps off: as far as Pac-Man's last ghost. Keeping off more of its own
+ * route sends it the long way round, and a theme can trail its followers as far back as it likes.
+ */
+const LONGEST_TRAIL = 16;
+/**
+ * The most starts a train's route is tried from: every contribution of a year. Each is a whole walk, so a train
+ * whose figures meet from every start (many followers, or followers a step or two apart) takes a few seconds to plan.
+ */
+const MOST_STARTS = 400;
 function buildGrid(contributions, options = {}) {
     const rows = 7;
     const cols = contributions.weeks.length;
+    // A short week starts on its first day's weekday: GitHub's first week, a calendar of one week (this week, from
+    // Sunday on), and the weeks round each new year in a calendar stitched from yearly answers. A short first week
+    // without dates holds the last days of its week: they are the bottom rows.
+    const shifts = Array.from({ length: cols }, (_, col) => {
+        const days = contributions.weeks[col]?.contributionDays ?? [];
+        const weekday = new Date(`${String(days[0]?.date).slice(0, 10)}T00:00:00Z`).getUTCDay();
+        const undated = col === 0 && cols > 1 ? rows - days.length : 0;
+        return Math.min(Number.isNaN(weekday) ? undated : weekday, rows - days.length);
+    });
     const cells = Array.from({ length: cols }, (_, col) => Array.from({ length: rows }, (_, row) => {
-        const count = contributions.weeks[col]?.contributionDays[row]?.contributionCount ?? 0;
+        const days = contributions.weeks[col]?.contributionDays ?? [];
+        const count = days[row - shifts[col]]?.contributionCount ?? 0;
         return {
             col, row, contributionCount: count,
-            cellType: (count > 0 ? "pellet" : "wall"),
+            cellType: (count > 0 ? "pellet" : "floor"),
         };
     }));
-    const activeCells = [];
+    // A fraction of the active cells become the bonus collectible, evenly spaced across the grid in scan order.
+    // Themes without a bonus item pass no rate and this does nothing.
+    sprinkleBonus(cells, cols, rows, options.bonusRate ?? 0);
+    // The route first, on open ground, from the contribution nearest the middle. Walls come later, where no figure walks.
+    if (!cells.flat().some(isFood))
+        return { cells, cols, rows, path: [] };
+    const center = findCenter(cells, cols, rows);
+    const offsets = options.followers ?? [];
+    if (offsets.length === 0)
+        return { cells, cols, rows, path: walk(cells, cols, rows, center[0], center[1], () => true) };
+    // A train: from the middle first, then from every other contribution (spread through them on a calendar of
+    // several years), until the figures never meet; or else the route on which they meet least.
+    const trail = Math.min(Math.max(...offsets), LONGEST_TRAIL);
+    const starts = [center];
     for (let c = 0; c < cols; c++)
         for (let r = 0; r < rows; r++)
-            if (cells[c][r].cellType === "pellet")
-                activeCells.push([c, r]);
-    if (activeCells.length === 0)
-        return { cells, cols, rows, path: [] };
-    // ── Step 1: try 6 BFS start points, keep whichever uses fewest corridors ──
-    const n = activeCells.length;
-    const candidates = Array.from({ length: Math.min(6, n) }, (_, i) => activeCells[Math.round((i / Math.min(6, n)) * (n - 1))]);
-    let bestCorridors = new Set();
-    let bestWallCount = -1;
-    for (const [sc, sr] of candidates) {
-        const corridors = bfsCorridors(cells, cols, rows, sc, sr);
-        const wallCount = cols * rows - n - corridors.size;
-        if (wallCount > bestWallCount) {
-            bestWallCount = wallCount;
-            bestCorridors = corridors;
+            if (isFood(cells[c][r]) && (c !== center[0] || r !== center[1]))
+                starts.push([c, r]);
+    const every = Math.ceil(starts.length / MOST_STARTS);
+    let best = [];
+    let fewest = Infinity;
+    for (const [c, r] of starts.filter((_, i) => i % every === 0)) {
+        let path = walk(cells, cols, rows, c, r, () => true, trail, offsets);
+        // On a route too short for the train, its followers are spread round it: walked again, keeping clear of them there.
+        const spread = placed(path, offsets);
+        if (spread !== offsets) {
+            const again = walk(cells, cols, rows, c, r, () => true, Math.min(Math.max(...spread), LONGEST_TRAIL), spread);
+            if (meetings(again, placed(again, offsets), Infinity) < meetings(path, spread, Infinity))
+                path = again;
+        }
+        const met = meetings(path, placed(path, offsets), fewest);
+        if (met < fewest)
+            [best, fewest] = [path, met];
+        if (met === 0)
+            break;
+    }
+    return { cells, cols, rows, path: best };
+}
+/**
+ * How many steps each follower in a train trails the leader round its route, or undefined for one left out.
+ * A follower trails by its own offset. On a route too short for that, the followers are spread evenly round
+ * it instead. One that would stand on another figure, or pass one head-on, is left out: in a train no two
+ * figures ever meet.
+ */
+function trainOffsets(path, offsets) {
+    if (path.length === 0)
+        return offsets.map(() => undefined);
+    const spread = placed(path, offsets);
+    if (meetings(path, spread, 1) === 0)
+        return spread;
+    const kept = [];
+    return spread.map((offset) => {
+        if (meetings(path, [...kept, offset], 1) > 0)
+            return undefined;
+        kept.push(offset);
+        return offset;
+    });
+}
+/** The followers' own offsets, or, on a route too short for them, offsets spread evenly round it. */
+function placed(path, offsets) {
+    const steps = Math.max(1, path.length - 1);
+    if (offsets.every((offset) => offset < steps))
+        return offsets;
+    return offsets.map((_, j) => Math.floor(((j + 1) * steps) / (offsets.length + 1)));
+}
+/**
+ * How often figures meet on a route that goes round, the leader on it and followers at these offsets behind:
+ * on each step, each figure standing on another's cell, and each two passing each other. Counting stops at
+ * `enough`, when a route already met that often.
+ */
+function meetings(path, offsets, enough) {
+    const steps = Math.max(1, path.length - 1); // the last step is the start again
+    const at = (i, offset) => {
+        const step = path[(((i - offset) % steps) + steps) % steps];
+        return `${step.col},${step.row}`;
+    };
+    const figures = [0, ...offsets];
+    let count = 0;
+    for (let i = 0; i < steps && count < enough; i++) {
+        const here = new Map();
+        figures.forEach((offset, j) => here.set(at(i, offset), j));
+        count += figures.length - here.size;
+        figures.forEach((offset, j) => {
+            const k = here.get(at(i + 1, offset)); // who stands where this one goes next
+            if (k !== undefined && k > j && at(i + 1, figures[k]) === at(i, offset))
+                count++;
+        });
+    }
+    return count;
+}
+/**
+ * The grid with its walls: every inactive day that no route walks becomes a wall, so no figure ever
+ * meets one. Large blocks of wall are broken up with a little floor, as a maze has, for looks: no
+ * figure needs to go there.
+ */
+function placeWalls(grid, routes) {
+    const walked = new Set(routes.flat().map((step) => `${step.col},${step.row}`));
+    const cells = grid.cells.map((column) => column.map((cell) => ({
+        ...cell,
+        cellType: cell.cellType === "floor" && !walked.has(`${cell.col},${cell.row}`) ? "wall" : cell.cellType,
+    })));
+    breakLargeWallBlobs(cells, grid.cols, grid.rows);
+    return { ...grid, cells };
+}
+/** How many ways of dropping the figures are tried. The best is kept. */
+const SPLIT_TRIES = 20;
+/** The fewest steps a loop has, about two seconds, so that a quiet year does not flicker. */
+exports.SHORTEST_LOOP = 25;
+/**
+ * The routes slowed down to at least SHORTEST_LOOP steps, when they are shorter: each step is held for as many steps
+ * as it takes, the same for every route, so the figures go the same way as before, only slower, and never meet. A
+ * held step eats only when it is first shown. The last step, where the loop starts again, is not held.
+ */
+function slowDown(routes) {
+    const n = routes[0]?.length ?? 0;
+    const hold = n > 1 ? Math.ceil((exports.SHORTEST_LOOP - 1) / (n - 1)) : 1;
+    if (hold === 1)
+        return routes;
+    return routes.map((route) => route.flatMap((at, i) => (i === n - 1 ? [at] : Array.from({ length: hold }, (_, k) => (k === 0 ? at : { ...at, eating: false })))));
+}
+/**
+ * Routes for `count` figures that share the grid out instead of following each other.
+ *
+ * Each figure starts on a contribution picked at random (the same ones for the same
+ * calendar; beside one, or on any open cell, when that leaves a figure that never moves), and
+ * gets the cells nearer to its start than to any other figure's. It
+ * eats only there, so no two figures are ever on the same cell. A figure that starts
+ * in a corner can be shut in with little to eat, so several ways of dropping them are tried.
+ * The one kept has the fewest figures that never move, and then the shortest longest route:
+ * that is the one where the work is shared out best. Every route has the same number of steps: a figure that is done
+ * stands still. A grid with fewer open cells than figures gets fewer routes.
+ */
+function splitRoutes(grid, count) {
+    const { cells, cols, rows } = grid;
+    const open = [];
+    for (let c = 0; c < cols; c++)
+        for (let r = 0; r < rows; r++)
+            if (cells[c][r].cellType !== "wall")
+                open.push([c, r]);
+    const food = open.filter(([c, r]) => isFood(cells[c][r]));
+    if (food.length === 0)
+        return []; // nothing to eat: no figure is drawn, as when one walks alone
+    // The starts are spread out: one in each run of the cells, taken left to right. From the contributions first. When
+    // that leaves a figure standing on the only one it has, never moving, from beside them too, then from any open cell.
+    // Beside them, when there are fewer such cells than figures, a figure starts on each, and the others anywhere else.
+    const spread = (from, m, random) => Array.from({ length: m }, (_, j) => {
+        const first = Math.floor((j * from.length) / m);
+        const last = Math.floor(((j + 1) * from.length) / m);
+        return from[first + Math.floor(random() * (last - first))];
+    });
+    const beside = open.filter(([c, r]) => !isFood(cells[c][r]) && CARDINAL.some(({ dc, dr }) => {
+        const next = cells[c + dc]?.[r + dr];
+        return next !== undefined && isFood(next);
+    }));
+    const k = Math.min(count, open.length);
+    let best = [];
+    const longest = (routes) => Math.max(...routes.map((route) => route.length));
+    const still = (routes) => routes.filter((route) => route.length === 1).length;
+    for (const pool of [food.length < k ? [] : food, beside, open]) {
+        if (pool.length === 0 || (best.length > 0 && still(best) === 0))
+            continue;
+        const rest = open.filter((cell) => !pool.includes(cell));
+        const random = seededRandom(pool.length);
+        for (let attempt = 0; attempt < SPLIT_TRIES; attempt++) {
+            const starts = pool.length >= k ? spread(pool, k, random) : [...pool, ...spread(rest, k - pool.length, random)];
+            const owner = shareOut(cells, cols, rows, starts);
+            const routes = starts.map(([c, r], j) => walk(cells, cols, rows, c, r, (cc, rr) => owner[cc][rr] === j));
+            const better = still(routes) < still(best) || (still(routes) === still(best) && longest(routes) < longest(best));
+            if (best.length === 0 || better)
+                best = routes;
         }
     }
-    for (const key of bestCorridors) {
-        const [c, r] = key.split(",").map(Number);
-        cells[c][r].cellType = "floor";
-    }
-    // ── Step 2: cap wall blobs at MAX_WALL_CLUSTER cells ──
-    // Prefer to punch holes at blob boundary (adjacent to floor) so the
-    // new floor cell is already connected — avoids isolated floor islands.
-    breakLargeWallBlobs(cells, cols, rows);
-    // ── Step 3: enforce connectivity ──
-    const [startC, startR] = findCenter(cells, cols, rows);
-    pruneIsolatedFloors(cells, cols, rows, startC, startR);
-    // ── Step 4: sprinkle bonus collectibles — a fraction of the active cells,
-    // evenly spaced across the grid in scan order. Themes without a bonus item
-    // pass no rate and this is a no-op. ──
-    sprinkleBonus(cells, cols, rows, options.bonusRate ?? 0);
-    return { cells, cols, rows, path: dfsPath(cells, cols, rows, startC, startR) };
+    const steps = longest(best);
+    for (const route of best)
+        while (route.length < steps)
+            route.push({ ...route[route.length - 1], eating: false });
+    return best;
 }
-// ─────────────────────────────────────────────────────────────────────────────
-/** BFS through every cell; for each active cell traces the shortest path back
- *  to the root and collects the inactive cells along the way as corridors. */
-function bfsCorridors(cells, cols, rows, startC, startR) {
-    const parent = Array.from({ length: cols }, () => new Array(rows).fill(null));
-    const vis = Array.from({ length: cols }, () => new Array(rows).fill(false));
-    vis[startC][startR] = true;
-    const q = [[startC, startR]];
-    let qi = 0;
-    while (qi < q.length) {
-        const [cc, rr] = q[qi++];
+/**
+ * Which figure owns each open cell, for figures that start at `starts`: grown from
+ * all the starts at once, a cell goes to the start that reaches it first. Its
+ * neighbour on the way there has the same owner, so every share is in one piece.
+ */
+function shareOut(cells, cols, rows, starts) {
+    const owner = Array.from({ length: cols }, () => new Array(rows).fill(-1));
+    const queue = [];
+    starts.forEach(([c, r], j) => {
+        owner[c][r] = j;
+        queue.push([c, r]);
+    });
+    for (let qi = 0; qi < queue.length; qi++) {
+        const [cc, rr] = queue[qi];
         for (const { dc, dr } of CARDINAL) {
             const nc = cc + dc, nr = rr + dr;
-            if (nc >= 0 && nc < cols && nr >= 0 && nr < rows && !vis[nc][nr]) {
-                vis[nc][nr] = true;
-                parent[nc][nr] = [cc, rr];
-                q.push([nc, nr]);
+            if (nc >= 0 && nc < cols && nr >= 0 && nr < rows &&
+                owner[nc][nr] === -1 && cells[nc][nr].cellType !== "wall") {
+                owner[nc][nr] = owner[cc][rr];
+                queue.push([nc, nr]);
             }
         }
     }
-    const corridors = new Set();
-    for (let c = 0; c < cols; c++) {
-        for (let r = 0; r < rows; r++) {
-            if (cells[c][r].cellType !== "pellet")
-                continue;
-            let cc = c, rr = r;
-            while (parent[cc][rr] !== null) {
-                const [pc, pr] = parent[cc][rr];
-                if (cells[pc][pr].cellType !== "pellet")
-                    corridors.add(`${pc},${pr}`);
-                cc = pc;
-                rr = pr;
-            }
-        }
-    }
-    return corridors;
+    return owner;
 }
+/** A tiny repeatable random number generator (mulberry32), returning 0 ≤ n < 1. */
+function seededRandom(seed) {
+    return () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+// ─────────────────────────────────────────────────────────────────────────────
 /** Iteratively finds wall blobs larger than MAX_WALL_CLUSTER and promotes one
- *  cell to floor, preferring cells already adjacent to a floor cell so the new
- *  floor is immediately connected (not isolated). Repeats until all blobs fit. */
+ *  cell to floor, preferring cells already next to floor, so that the new floor
+ *  joins open ground. Repeats until all blobs fit. */
 function breakLargeWallBlobs(cells, cols, rows) {
     let changed = true;
     while (changed) {
@@ -26015,36 +26186,13 @@ function breakLargeWallBlobs(cells, cols, rows) {
         }
     }
 }
-/** BFS from (startC, startR) through non-wall cells; any floor cell that is
- *  not reachable gets reverted to wall. Guarantees DFS never needs to teleport. */
-function pruneIsolatedFloors(cells, cols, rows, startC, startR) {
-    const reachable = Array.from({ length: cols }, () => new Array(rows).fill(false));
-    const q = [[startC, startR]];
-    reachable[startC][startR] = true;
-    let qi = 0;
-    while (qi < q.length) {
-        const [cc, rr] = q[qi++];
-        for (const { dc, dr } of CARDINAL) {
-            const nc = cc + dc, nr = rr + dr;
-            if (nc >= 0 && nc < cols && nr >= 0 && nr < rows &&
-                !reachable[nc][nr] && cells[nc][nr].cellType !== "wall") {
-                reachable[nc][nr] = true;
-                q.push([nc, nr]);
-            }
-        }
-    }
-    for (let c = 0; c < cols; c++)
-        for (let r = 0; r < rows; r++)
-            if (!reachable[c][r] && cells[c][r].cellType === "floor")
-                cells[c][r].cellType = "wall";
-}
-/** Non-wall cell closest to the grid's center — where the leader starts. */
+/** The contribution closest to the grid's center — where the leader starts. */
 function findCenter(cells, cols, rows) {
     const cc = cols / 2, cr = rows / 2;
     let bestC = 0, bestR = 0, bestDist = Infinity;
     for (let c = 0; c < cols; c++)
         for (let r = 0; r < rows; r++) {
-            if (cells[c][r].cellType === "wall")
+            if (!isFood(cells[c][r]))
                 continue;
             const d = Math.abs(c - cc) + Math.abs(r - cr);
             if (d < bestDist) {
@@ -26078,43 +26226,101 @@ function sprinkleBonus(cells, cols, rows, rate) {
         cells[c][r].cellType = "bonus";
     }
 }
-/** DFS through non-wall cells from (startC, startR). */
-function dfsPath(cells, cols, rows, startC, startR) {
-    const visited = Array.from({ length: cols }, () => new Array(rows).fill(false));
+function isFood(cell) {
+    return cell.cellType === "pellet" || cell.cellType === "bonus";
+}
+/**
+ * The route of a figure that starts at (startC, startR) and walks to the nearest
+ * contribution it has not eaten, again and again, one cell per step, until none is
+ * left that it can reach without leaving the cells `mine` allows. Then it walks back
+ * to where it started, so that when the animation starts again it does not jump.
+ *
+ * Where it has another way, it steps onto no cell where a follower `offsets` steps behind
+ * it will stand, passes none head-on, and leaves no two followers to meet. It also keeps
+ * off the cells it walked in its last `trail` steps, and on its way home off the cells it
+ * set out by, so that it seldom turns back into its own train, even when the animation
+ * starts again. Followers that still meet are left out when the train is drawn
+ * (trainOffsets).
+ */
+function walk(cells, cols, rows, startC, startR, mine, trail = 0, offsets = []) {
+    const eaten = Array.from({ length: cols }, () => new Array(rows).fill(false));
     const path = [];
-    function dfs(col, row, dir) {
-        visited[col][row] = true;
-        path.push({
-            col, row, direction: dir,
-            eating: cells[col][row].cellType === "pellet" || cells[col][row].cellType === "bonus",
-        });
-        for (const { dc, dr, dir: nextDir } of CARDINAL) {
-            const nc = col + dc, nr = row + dr;
-            if (nc >= 0 && nc < cols && nr >= 0 && nr < rows &&
-                !visited[nc][nr] && cells[nc][nr].cellType !== "wall") {
-                dfs(nc, nr, nextDir);
-            }
-        }
-    }
-    dfs(startC, startR, "right");
-    // Safety fallback for any remaining disconnected components (should be rare
-    // after pruneIsolatedFloors, but handled gracefully).
-    let more = true;
-    while (more) {
-        more = false;
-        for (let c = 0; c < cols; c++) {
-            for (let r = 0; r < rows; r++) {
-                if (!visited[c][r] && cells[c][r].cellType !== "wall") {
-                    dfs(c, r, path[path.length - 1].direction);
-                    more = true;
-                    break;
+    const visits = new Map(); // the steps on which the figure stood on each cell
+    const arrive = (col, row, direction) => {
+        path.push({ col, row, direction, eating: isFood(cells[col][row]) && !eaten[col][row] });
+        eaten[col][row] = true;
+        if (!visits.has(`${col},${row}`))
+            visits.set(`${col},${row}`, []);
+        visits.get(`${col},${row}`).push(path.length - 1);
+    };
+    // Whether the figure, stepping from (c, r) onto (nc, nr) `ahead` steps from now, would land where a follower
+    // stands then, or pass one head-on. A follower `k` steps behind stands where the figure stood `k` steps before,
+    // and two followers `k` steps apart meet where the route comes back to a cell `k` steps later: every gap counts.
+    const behind = new Set([0, ...offsets].flatMap((a) => offsets.map((b) => b - a)).filter((gap) => gap > 0));
+    const meets = (c, r, nc, nr, ahead) => {
+        const now = path.length - 1 + ahead;
+        return (visits.get(`${nc},${nr}`) ?? []).some((was) => behind.has(now - was) || (behind.has(now - 1 - was) && path[was + 1]?.col === c && path[was + 1]?.row === r));
+    };
+    const search = (isTarget, kept, dodge = false) => {
+        const { col: fromC, row: fromR } = path[path.length - 1];
+        const cameFrom = Array.from({ length: cols }, () => new Array(rows).fill(null));
+        const seen = Array.from({ length: cols }, () => new Array(rows).fill(false));
+        const depth = Array.from({ length: cols }, () => new Array(rows).fill(0));
+        seen[fromC][fromR] = true;
+        const queue = [[fromC, fromR]];
+        for (let qi = 0; qi < queue.length; qi++) {
+            const [cc, rr] = queue[qi];
+            for (const { dc, dr, dir } of CARDINAL) {
+                const nc = cc + dc, nr = rr + dr;
+                if (nc < 0 || nc >= cols || nr < 0 || nr >= rows || seen[nc][nr])
+                    continue;
+                if (cells[nc][nr].cellType === "wall" || !mine(nc, nr))
+                    continue;
+                if (dodge && meets(cc, rr, nc, nr, depth[cc][rr] + 1))
+                    continue; // another way may reach it later
+                depth[nc][nr] = depth[cc][rr] + 1;
+                seen[nc][nr] = true;
+                cameFrom[nc][nr] = { c: cc, r: rr, dir };
+                if (isTarget(nc, nr)) {
+                    // Back from the target to where the figure stands, then turned round.
+                    const way = [];
+                    for (let [c, r] = [nc, nr]; c !== fromC || r !== fromR;) {
+                        const back = cameFrom[c][r];
+                        way.push({ c, r, dir: back.dir });
+                        [c, r] = [back.c, back.r];
+                    }
+                    return way.reverse();
                 }
+                if (!kept.has(`${nc},${nr}`))
+                    queue.push([nc, nr]);
             }
-            if (more)
-                break;
+        }
+        return null;
+    };
+    arrive(startC, startR, "right");
+    let home = false; // everything is eaten, and the figure is on its way back to the start
+    for (;;) {
+        const isTarget = (c, r) => (home ? c === startC && r === startR : isFood(cells[c][r]) && !eaten[c][r]);
+        // One step more than the trail, so the last follower is not passed head-on either.
+        const lately = trail > 0 ? path.slice(-(trail + 1)) : [];
+        const setOut = home && trail > 0 ? path.slice(1, trail + 2) : [];
+        const kept = new Set([...lately, ...setOut].map((at) => `${at.col},${at.row}`));
+        // Keeping off both if it can, then dodging the followers alone, then any way at all.
+        const way = search(isTarget, kept, true) ?? search(isTarget, new Set(), true) ?? search(isTarget, new Set());
+        if (way) {
+            for (const { c, r, dir } of way)
+                arrive(c, r, dir);
+        }
+        else if (!home) {
+            home = true;
+        }
+        else {
+            // Back at the start, or it never left. The route goes round, so its first step faces the way its last went.
+            if (path.length > 1)
+                path[0] = { ...path[0], direction: path[path.length - 1].direction };
+            return path;
         }
     }
-    return path;
 }
 //# sourceMappingURL=index.js.map
 
@@ -26139,6 +26345,7 @@ function dfsPath(cells, cols, rows, startC, startR) {
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.createSvg = createSvg;
+const grid_1 = __nccwpck_require__(2586);
 const theme_1 = __nccwpck_require__(8235);
 /** Rotation applied to a figure that faces its heading. Sprites face right at 0°. */
 const DIR_ANGLE = {
@@ -26158,17 +26365,44 @@ function createSvg(grid, theme, options = {}) {
     const height = grid.rows * step + padding * 2;
     const bg = theme.background[colorScheme] ?? theme.background.dark;
     const title = options.title ?? `GitHub Contributions — ${theme.name}`;
-    const n = grid.path.length;
+    // Where each figure is on each step. Every route has the same number of steps.
+    let figures = formation === "single" ? [theme.leader] : [theme.leader, ...theme.followers];
+    let routes;
+    if (formation === "split") {
+        routes = options.splitRoutes ?? (0, grid_1.splitRoutes)(grid, figures.length);
+        figures = figures.slice(0, routes.length);
+    }
+    else {
+        // A follower `k` steps behind is where the leader was `k` steps ago, round the route: the route ends where it
+        // starts, so its last step and its first are one place, counted once. When the animation starts again the
+        // followers are still behind the leader, on its way back home. On a route too short for the train they are
+        // spread round it instead, and one that would meet another figure is left out.
+        const steps = Math.max(1, grid.path.length - 1);
+        const offsets = formation === "single" ? [] : (0, grid_1.trainOffsets)(grid.path, theme.followers.map((follower) => follower.offset));
+        const kept = theme.followers.flatMap((figure, j) => (offsets[j] === undefined ? [] : [{ figure, offset: offsets[j] }]));
+        figures = [theme.leader, ...kept.map(({ figure }) => figure)];
+        routes = [grid.path, ...kept.map(({ offset }) => grid.path.map((_, i) => grid.path[(((i - offset) % steps) + steps) % steps]))];
+    }
+    // A short loop is slowed down, so that a quiet year does not flicker.
+    routes = (0, grid_1.slowDown)(routes);
+    // The walls go where no figure walks.
+    const map = (0, grid_1.placeWalls)(grid, routes);
+    // Following, only the leader eats. Split, everyone does.
+    const eaters = formation === "split" ? routes : routes.slice(0, 1);
+    const n = routes[0]?.length ?? 0;
     if (n === 0) {
         return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="${bg}"/></svg>`;
     }
     const totalDuration = n * stepDuration;
-    // Shared keyTimes string — same for the leader AND every follower.
-    const keyTimes = grid.path
-        .map((_, i) => (n === 1 ? "0" : (i / (n - 1)).toFixed(4)))
+    // Shared keyTimes string — same for the leader AND every follower. One decimal more than it takes to tell the steps
+    // apart, and at least four: a route over 1,000 steps, from a calendar of several years, gets more.
+    const digits = Math.max(4, Math.ceil(Math.log10(Math.max(1, n - 1))) + 1);
+    const tiny = 10 ** -digits;
+    const keyTimes = routes[0]
+        .map((_, i) => (n === 1 ? "0" : (i / (n - 1)).toFixed(digits)))
         .join(";");
-    // Sprites are emitted into <defs> only if something actually uses them, so a
-    // `single` run never carries the followers' artwork.
+    // Sprites go into <defs> when a figure or a cell uses them, and so does every sprite a mix can deal (below):
+    // a `single` run never carries the followers' artwork.
     const used = new Set();
     const sprite = (name) => {
         const found = theme.sprites[name];
@@ -26181,18 +26415,17 @@ function createSvg(grid, theme, options = {}) {
     let length = 0;
     const counted = (piece) => {
         length += Buffer.byteLength(piece); // as the file will hold it: a letter outside Latin takes two or three bytes
-        if (length > MAX_SVG_LENGTH) {
-            throw new Error(`theme "${theme.id}" makes a drawing of more than ${MAX_SVG_LENGTH / (1024 * 1024)} MB: ` +
-                `use smaller sprites, and put large typed-in ones in files`);
-        }
+        if (length > MAX_SVG_LENGTH)
+            throw tooLarge(theme);
         return piece;
     };
     // ── Eat-time lookup: "col,row" → step index ──
     const eatTime = new Map();
-    grid.path.forEach((s, i) => {
-        if (s.eating)
-            eatTime.set(`${s.col},${s.row}`, i);
-    });
+    for (const route of eaters)
+        route.forEach((s, i) => {
+            if (s.eating)
+                eatTime.set(`${s.col},${s.row}`, i);
+        });
     // ── Grid cells ──
     // What each kind of cell is drawn with. A bonus falls back to the pellet when
     // the grid holds one the theme does not define, so a grid and a theme can
@@ -26208,17 +26441,17 @@ function createSvg(grid, theme, options = {}) {
         const mix = mixes[type];
         if (!mix)
             continue;
-        const cells = grid.cells.flat().filter((cell) => cell.cellType === type);
+        const cells = map.cells.flat().filter((cell) => cell.cellType === type);
         const names = dealSprites(mix, cells.length);
         cells.forEach((cell, i) => {
-            // A collectible disappears the moment the leader arrives.
+            // A collectible disappears the moment the figure that eats it arrives.
             const arrival = eatTime.get(`${cell.col},${cell.row}`);
             let eatAnim = "";
             if (arrival !== undefined) {
-                const t0 = Math.min(Math.max(0.0001, arrival / Math.max(1, n - 1)), 0.9998); // below t1, or a browser drops the fade
-                const t1 = Math.min(t0 + 0.005, 0.9999);
+                const t0 = Math.min(Math.max(tiny, arrival / Math.max(1, n - 1)), 1 - 2 * tiny); // below t1, or a browser drops the fade
+                const t1 = Math.min(t0 + Math.min(0.005, 2 / Math.max(1, n - 1)), 1 - tiny); // gone within two steps
                 eatAnim = `<animate attributeName="opacity" values="1;1;0;0"
-            keyTimes="0;${t0.toFixed(4)};${t1.toFixed(4)};1"
+            keyTimes="0;${t0.toFixed(digits)};${t1.toFixed(digits)};1"
             dur="${totalDuration}s" repeatCount="indefinite"/>`;
             }
             const x = padding + cell.col * step;
@@ -26228,36 +26461,42 @@ function createSvg(grid, theme, options = {}) {
     }
     // ── Bonus effect: the steps that fall inside the window after a bonus is eaten ──
     const effect = theme.collectibles.bonus?.effect;
-    const boosted = grid.path.map(() => false);
+    const boosted = routes[0].map(() => false);
     if (effect) {
-        grid.path.forEach((s, i) => {
-            if (grid.cells[s.col][s.row].cellType !== "bonus")
-                return;
-            for (let k = i; k < i + effect.duration && k < n; k++)
-                boosted[k] = true;
-        });
+        for (const route of eaters)
+            route.forEach((s, i) => {
+                if (!s.eating || grid.cells[s.col][s.row].cellType !== "bonus")
+                    return;
+                for (let k = i; k < i + effect.duration && k < n; k++)
+                    boosted[k] = true;
+            });
     }
     // ── Figures ──
     const context = {
-        grid, theme, sprite, keyTimes, totalDuration, step, padding, cellSize,
+        theme, sprite, keyTimes, totalDuration, step, padding, cellSize,
         boosted, swap: effect?.swap ?? {},
     };
-    const leader = counted(renderFigure(theme.leader, context));
-    const followers = formation === "train" ? theme.followers.map((f) => counted(renderFigure(f, context))) : [];
+    const leader = counted(renderFigure(figures[0], routes[0], context));
+    const followers = figures.slice(1).map((figure, i) => counted(renderFigure(figure, routes[i + 1], context)));
+    // Every drawing a mix can deal is carried, whichever this calendar dealt: which drawings a chart carries does not
+    // depend on the calendar.
+    for (const mix of Object.values(mixes))
+        for (const variant of mix ?? [])
+            sprite(variant.sprite);
     const defs = counted(collectDefs(theme, used));
     const content = `  <title>${escapeText(title)}</title>
   <rect width="${width}" height="${height}" fill="${bg}" rx="6"/>
 ${defs}
-  <!-- Walls (inactive, no active neighbors) -->
+  <!-- Walls (empty days no figure walks) -->
   ${drawn.wall.join("\n  ")}
 
-  <!-- Floor / corridors (inactive, adjacent to active) -->
+  <!-- Floor (the other empty days) -->
   ${drawn.floor.join("\n  ")}
 
-  <!-- Collectibles (disappear as the leader eats them) -->
+  <!-- Collectibles (disappear when eaten) -->
   ${[...drawn.pellet, ...drawn.bonus].join("\n  ")}
 
-  <!-- Followers — trailing the leader at fixed offsets (snake chain, no growth) -->
+  <!-- Followers -->
   ${followers.join("\n")}
 
   <!-- Leader -->
@@ -26276,7 +26515,7 @@ ${content}`;
  * ones land anywhere. Seeded, so the same calendar always draws the same picture.
  */
 function dealSprites(mix, total) {
-    const random = seededRandom(1);
+    const random = (0, grid_1.seededRandom)(1);
     const names = [];
     for (const variant of mix) {
         const count = Math.min(variant.count ?? 0, total);
@@ -26304,30 +26543,22 @@ function dealSprites(mix, total) {
     // More counted sprites than cells: the ones that do not fit are left out.
     return names.slice(0, total);
 }
-/** A tiny repeatable random number generator (mulberry32), returning 0 ≤ n < 1. */
-function seededRandom(seed) {
-    return () => {
-        seed = (seed + 0x6d2b79f5) | 0;
-        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-}
-/**
- * Draws one figure and animates it along the path.
- *
- * A follower with offset `k` occupies the leader's position from `k` steps ago, so
- * the whole train walks the same route without any of them needing to know about
- * each other. Before the animation is `k` steps old they all pile on the start
- * cell, which is what makes the train emerge from a single point.
- */
-function renderFigure(figure, context) {
-    const { grid, keyTimes, totalDuration, step, padding, cellSize } = context;
-    const at = (i) => grid.path[Math.max(0, i - figure.offset)];
-    const headings = grid.path.map((_, i) => at(i).direction);
-    const translate = grid.path
-        .map((_, i) => `${padding + at(i).col * step},${padding + at(i).row * step}`)
-        .join(";");
+/** Draws one figure and animates it along its route, one step per keyframe. */
+function renderFigure(figure, route, context) {
+    const { keyTimes, totalDuration, step, padding, cellSize } = context;
+    // Which way the figure faces on each step. Going a way it keeps, it faces the way it faced before: at first, the
+    // way it faced at the end, since the animation goes round.
+    const headings = [];
+    let facing = "right";
+    for (const at of route)
+        if (!figure.keep.includes(at.direction))
+            facing = at.direction;
+    for (const at of route) {
+        if (!figure.keep.includes(at.direction))
+            facing = at.direction;
+        headings.push(facing);
+    }
+    const translate = route.map((at) => `${padding + at.col * step},${padding + at.row * step}`).join(";");
     // Sprite-declared direction series become per-step animation values.
     const series = (table) => headings.map((d) => table[d]).join(";");
     const vars = { ...figure.vars, keyTimes, dur: String(totalDuration) };
@@ -26335,7 +26566,7 @@ function renderFigure(figure, context) {
     const inner = figure.rotate
         ? `<g>
       <animateTransform attributeName="transform" type="rotate"
-        values="${grid.path.map((_, i) => `${DIR_ANGLE[at(i).direction]},${cellSize / 2},${cellSize / 2}`).join(";")}"
+        values="${headings.map((heading) => `${DIR_ANGLE[heading]},${cellSize / 2},${cellSize / 2}`).join(";")}"
         keyTimes="${keyTimes}"
         dur="${totalDuration}s" repeatCount="indefinite" calcMode="discrete"/>
       ${body}
@@ -26350,7 +26581,7 @@ function renderFigure(figure, context) {
   </g>`;
 }
 /**
- * Renders the figure's artwork for every direction it actually travels in.
+ * Renders the figure's artwork in every pose it has.
  *
  * A figure whose four directions resolve to one sprite — anything that rotates, or
  * ignores its heading — is drawn once. A figure with distinct poses draws each one
@@ -26360,27 +26591,42 @@ function renderFigure(figure, context) {
  */
 function renderPoses(figure, headings, context, spriteContext) {
     const { keyTimes, totalDuration, boosted, swap } = context;
-    // Every figure changes on the same step — the one the leader eats the bonus on.
+    // Every figure changes on the same step — the one a bonus is eaten on.
     const perStep = headings.map((d, i) => {
         const name = figure.sprites[d];
         return boosted[i] ? swap[name] ?? name : name;
     });
-    const distinct = [...new Set(perStep)];
+    // Every pose the figure has, whether this route shows it or not, so that how large the drawing is depends on the
+    // route's length and not on which ways it happens to go. The swapped poses only when a bonus is eaten at all.
+    const own = Object.values(figure.sprites);
+    const swapped = boosted.some(Boolean) ? own.map((name) => swap[name]).filter((name) => name !== undefined) : [];
+    const distinct = [...new Set([...perStep, ...own, ...swapped])];
     if (distinct.length === 1) {
         return (0, theme_1.renderSprite)(context.sprite(distinct[0]), spriteContext);
     }
+    // Each pose is counted as it is made, so that a figure too large for any drawing stops before all of it is built.
+    // A pose's length in UTF-16 units is never more than its bytes, which the drawing's own count goes by.
+    let size = 0;
     return distinct
         .map((name) => {
+        const pose = (0, theme_1.renderSprite)(context.sprite(name), spriteContext);
+        size += pose.length;
+        if (size > MAX_SVG_LENGTH)
+            throw tooLarge(context.theme);
         const values = perStep.map((p) => (p === name ? 1 : 0));
         return `<g opacity="${values[0]}">
       <animate attributeName="opacity" values="${values.join(";")}"
         keyTimes="${keyTimes}" dur="${totalDuration}s" repeatCount="indefinite" calcMode="discrete"/>
-      ${(0, theme_1.renderSprite)(context.sprite(name), spriteContext)}
+      ${pose}
     </g>`;
     })
         .join("\n      ");
 }
-/** Emits `<defs>` for the symbol sprites this drawing actually referenced. */
+function tooLarge(theme) {
+    return new Error(`theme "${theme.id}" makes a drawing of more than ${MAX_SVG_LENGTH / (1024 * 1024)} MB: ` +
+        `use smaller sprites, and put large typed-in ones in files`);
+}
+/** Emits `<defs>` for the symbol sprites in `used`: those the drawing draws, and every one a mix can deal. */
 function collectDefs(theme, used) {
     const symbols = new Map();
     for (const name of used) {
@@ -26616,8 +26862,8 @@ exports.pacmanTheme = {
 /**
  * Themes — the skin layer.
  *
- * A theme describes what the animation looks like: the artwork, what the leader
- * eats, and who follows it. The grid and the renderer know nothing about Pac-Man
+ * A theme describes what the animation looks like: the artwork, what is eaten,
+ * and who walks the path. The grid and the renderer know nothing about Pac-Man
  * or dogs; they ask a theme for markup. Adding a skin means adding a manifest, not
  * touching either.
  */
@@ -26682,7 +26928,7 @@ Object.defineProperty(exports, "dogsTheme", ({ enumerable: true, get: function (
  * rather than emitting a subtly wrong drawing.
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.DEFAULT_BACKGROUND = exports.DEFAULT_LAYOUT = void 0;
+exports.FORMATIONS = exports.DEFAULT_BACKGROUND = exports.DEFAULT_LAYOUT = void 0;
 exports.resolveTheme = resolveTheme;
 exports.chooseFormation = chooseFormation;
 const types_1 = __nccwpck_require__(6714);
@@ -26704,6 +26950,8 @@ const DEFAULT_FOLLOWER_SPACING = 4;
 const LONGEST_ID = 64;
 /** The name is one line: a title, and what --list-themes shows. */
 const LONGEST_NAME = 200;
+/** What the drawings may come to, once cleaned, before the author is told that the chart will be large. */
+const LARGE_DRAWINGS = 512 * 1024;
 /** More figures than this is not a train any more, and each one is drawn on every step. */
 const MOST_FOLLOWERS = 100;
 /** No size, gap, spacing or weight is larger than this. It keeps every number that is worked out from them finite. */
@@ -26778,6 +27026,14 @@ function resolveTheme(manifest, options) {
     }
     catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
+    }
+    // What the chart carries, measured once the drawings are cleaned: an editor's own data in a file goes, and so does
+    // whatever is not drawing. Every drawing is written once; typed-in markup once more for each cell that shows it.
+    let drawn = 0;
+    for (const drawing of new Set(Object.values(sprites).map((sprite) => sprite.symbolDefs ?? sprite.markup)))
+        drawn += drawing.length;
+    if (drawn > LARGE_DRAWINGS) {
+        options.report?.warnings.push(`the drawings come to ${Math.round(drawn / 1024)} KB once cleaned, and every chart carries them: a page that shows the chart has to load all of it`);
     }
     const requireSprite = (name, field) => {
         if (typeof name !== "string" || name === "")
@@ -26882,6 +27138,7 @@ function resolveTheme(manifest, options) {
     // What a figure's sprites ask to have filled in is checked here as well, so that a theme does not draw in
     // one formation and fail in the other, or before a bonus is eaten and not after.
     const own = (table, key) => !!table && Object.prototype.hasOwnProperty.call(table, key);
+    const drawers = new Map(); // typed-in markup, and who draws it
     [leader, ...followers].forEach((figure, i) => {
         const field = i === 0 ? "figures.leader" : `figures.followers[${i - 1}]`;
         const names = new Set(Object.values(figure.sprites));
@@ -26892,6 +27149,9 @@ function resolveTheme(manifest, options) {
             const sprite = sprites[name];
             if (sprite.kind !== "inline")
                 continue;
+            if (!drawers.has(sprite.markup))
+                drawers.set(sprite.markup, { name, figures: new Set() });
+            drawers.get(sprite.markup).figures.add(i);
             for (const [, key] of sprite.markup.matchAll(/\{\{\s*([a-zA-Z_]\w*)\s*\}\}/g)) {
                 if (sprite_1.RESERVED.includes(key) || own(figure.vars, key) || own(sprite.series, key))
                     continue;
@@ -26899,9 +27159,16 @@ function resolveTheme(manifest, options) {
             }
         }
     });
+    // Typed-in markup is pasted once for each figure that draws it, ids and all (a mirrored sprite shares its base's),
+    // and a url(#id) finds the first of them.
+    for (const [markup, { name, figures }] of drawers) {
+        if (figures.size > 1 && (0, sprite_1.placeholderUnderId)(markup)) {
+            options.report?.warnings.push(`sprite "${name}": ${figures.size} figures draw it, and they share its ids, so a gradient, clip path or filter reached by url(#…) shows the first figure's values: put the {{placeholder}} on the shape itself, or give each figure a sprite of its own`);
+        }
+    }
     const defaultFormation = manifest.defaultFormation ?? (followers.length > 0 ? "train" : "single");
-    if (defaultFormation !== "single" && defaultFormation !== "train") {
-        fail(`"defaultFormation" must be "single" or "train" (got ${quote(defaultFormation)})`);
+    if (!exports.FORMATIONS.includes(defaultFormation)) {
+        fail(`"defaultFormation" must be "single", "train" or "split" (got ${quote(defaultFormation)})`);
     }
     return {
         id: manifest.id,
@@ -26972,14 +27239,27 @@ function resolveFigure(spec, field, fallbackId, defaultOffset, requireSprite, fa
     if (spec.sprite === undefined && (!spec.sprites || Object.keys(spec.sprites).length === 0)) {
         fail(`${field} must set "sprite" or "sprites"`);
     }
+    const keep = spec.keep ?? [];
+    if (!Array.isArray(keep) || keep.some((way) => way !== "up" && way !== "down") || new Set(keep).size !== keep.length) {
+        fail(`${field}.keep must list "up", "down" or both: the directions in which the figure keeps the drawing it shows (got ${quote(spec.keep)})`);
+    }
+    for (const way of keep) {
+        if (spec.sprites?.[way] !== undefined) {
+            fail(`${field}.sprites.${way} is never drawn, because "keep" lists "${way}": remove one of the two`);
+        }
+    }
     const sprites = {};
     for (const direction of types_1.DIRECTIONS) {
         const name = spec.sprites?.[direction] ?? spec.sprite;
+        if (name === undefined && keep.includes(direction))
+            continue; // never drawn
         if (name === undefined) {
             fail(`${field} has no sprite for direction "${direction}" (add it to "sprites", or set "sprite")`);
         }
         sprites[direction] = requireSprite(name, spec.sprites?.[direction] === undefined ? `${field}.sprite` : `${field}.sprites.${direction}`);
     }
+    for (const direction of keep)
+        sprites[direction] = sprites.right;
     const offset = spec.offset ?? defaultOffset;
     if (!Number.isInteger(offset) || offset < 0) {
         fail(`${field}.offset must be a whole number of steps ≥ 0 (got ${quote(spec.offset)})`);
@@ -26997,6 +27277,7 @@ function resolveFigure(spec, field, fallbackId, defaultOffset, requireSprite, fa
     return {
         id: spec.id ?? fallbackId,
         sprites,
+        keep: [...keep],
         rotate: spec.rotate === true,
         offset,
         vars: { ...spec.vars },
@@ -27018,11 +27299,12 @@ function nonNegative(value, fallback, field, fail) {
     }
     return value;
 }
+exports.FORMATIONS = ["single", "train", "split"];
 /** The formation a caller ends up with, given the theme's default and any override. */
 function chooseFormation(theme, requested) {
     const formation = requested ?? theme.defaultFormation;
-    if (formation !== "single" && formation !== "train") {
-        throw new Error(`unknown formation "${formation}" (expected "single" or "train")`);
+    if (!exports.FORMATIONS.includes(formation)) {
+        throw new Error(`unknown formation "${formation}" (expected "single", "train" or "split")`);
     }
     return formation;
 }
@@ -27066,8 +27348,6 @@ const dogs_1 = __nccwpck_require__(712);
 exports.MANIFEST_FILENAME = "theme.json";
 /** Refuses absurd artwork before it becomes an unservable SVG. */
 const MAX_SPRITE_BYTES = 4 * 1024 * 1024;
-/** Total artwork size that earns a warning — a README has to serve this. */
-const SPRITE_BUDGET_WARN_BYTES = 512 * 1024;
 /** Total artwork size that is refused. A file named by two sprites is read, cleaned and written twice, and counts twice. */
 const MAX_THEME_BYTES = 8 * 1024 * 1024;
 const BUILTINS = {
@@ -27253,6 +27533,10 @@ function createDirectoryLoader(dir, report) {
             if (path_1.default.isAbsolute(relativePath)) {
                 throw new Error(`${named} must be relative to the theme directory`);
             }
+            // Even a path that comes back in, "../my-theme/x.svg", works only while the folder keeps its name.
+            if (relativePath.split(/[\\/]/).includes("..")) {
+                throw new Error(`${named} escapes the theme directory: name it from the theme folder down, without ..`);
+            }
             const resolved = path_1.default.resolve(root, relativePath);
             if (resolved !== root && !resolved.startsWith(root + path_1.default.sep)) {
                 throw new Error(`${named} escapes the theme directory`);
@@ -27264,7 +27548,11 @@ function createDirectoryLoader(dir, report) {
             try {
                 stat = fs_1.default.statSync(resolved);
             }
-            catch {
+            catch (err) {
+                // Only a missing file is the theme's fault; a failing disk or too many open files is this computer's.
+                const code = err.code;
+                if (code !== "ENOENT" && code !== "ENOTDIR")
+                    throw err;
                 throw new Error(`${named} not found in ${root}`);
             }
             if (!stat.isFile())
@@ -27274,14 +27562,10 @@ function createDirectoryLoader(dir, report) {
                 throw new Error(`${named} is ${formatBytes(stat.size)}, over the ` +
                     `${formatBytes(MAX_SPRITE_BYTES)} limit`);
             }
-            // Said once, when the total first goes over.
-            const before = totalBytes;
             totalBytes += stat.size;
             if (totalBytes > MAX_THEME_BYTES) {
-                throw new Error(`the theme's sprite files come to more than ${formatBytes(MAX_THEME_BYTES)} in all`);
-            }
-            if (before <= SPRITE_BUDGET_WARN_BYTES && totalBytes > SPRITE_BUDGET_WARN_BYTES) {
-                report?.warnings.push(`theme artwork is over ${formatBytes(SPRITE_BUDGET_WARN_BYTES)}; the generated SVG will be large`);
+                throw new Error(`the theme's sprite files come to more than ${formatBytes(MAX_THEME_BYTES)} in all, where a file counts once ` +
+                    `for each sprite that names it: to show one drawing in several places, use one sprite in each of them`);
             }
             return fs_1.default.readFileSync(real, "utf8");
         },
@@ -27342,6 +27626,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.RESERVED = exports.FILLED = void 0;
 exports.valueProblem = valueProblem;
 exports.resolveSprites = resolveSprites;
+exports.placeholderUnderId = placeholderUnderId;
 exports.renderSprite = renderSprite;
 exports.placeSprite = placeSprite;
 const svg_asset_1 = __nccwpck_require__(5180);
@@ -27506,10 +27791,6 @@ function fromSource(name, spec, options) {
     if (spec.file !== undefined && viewBox === undefined) {
         own.warnings.push(`the file has no viewBox and no width and height to go by, so it is read as ${cellSize} by ${cellSize} units: add a viewBox`);
     }
-    // Typed-in markup is pasted once for each figure, ids and all, and a url(#id) finds the first of them.
-    if (!needsSymbol && PER_FIGURE.test(inner) && /[ \t\n\r]id="/.test(inner) && /url\(#|href="#/.test(inner)) {
-        own.warnings.push("every figure drawn with this sprite shares its ids, so a gradient, clip path or filter reached by url(#…) shows the first figure's values: put the {{placeholder}} on the shape itself");
-    }
     // The DOCTYPE is cut out, so a reference to something it declared is left as text.
     if (/<!ENTITY/i.test(raw) && /&amp;[A-Za-z_][\w.-]*;/.test(inner)) {
         own.warnings.push("the drawing uses entities its DOCTYPE declares, which are not filled in: export without them");
@@ -27616,6 +27897,33 @@ function reportWarnings(name, warnings, report) {
     if (warnings.length > shown)
         report?.warnings.push(`sprite "${name}": and ${warnings.length - shown} more warnings`);
 }
+/**
+ * Whether a placeholder that can differ from one figure to the next sits in an element that the markup reaches by
+ * its id, or inside one: what a url(#id) or href="#id" finds shows only the first figure's values. Goes tag by tag
+ * through cleaned markup, with a stack of the elements open there, each marked when it or one around it is reached.
+ */
+function placeholderUnderId(markup) {
+    const reached = new Set([...markup.matchAll(/url\(\s*['"]?#([^)'"\s]+)|href="#([^"]+)"/g)].map((m) => m[1] ?? m[2]));
+    const open = [];
+    let after = 0; // where the text since the last tag starts
+    for (const tag of markup.matchAll(/<(\/?)[^>]*>/g)) {
+        const under = open.length > 0 && open[open.length - 1];
+        if (under && PER_FIGURE.test(markup.slice(after, tag.index)))
+            return true;
+        after = tag.index + tag[0].length;
+        if (tag[1]) {
+            open.pop();
+            continue;
+        }
+        const id = /[ \t\n\r]id="([^"]*)"/.exec(tag[0]);
+        const marked = under || (id !== null && reached.has(id[1]));
+        if (marked && PER_FIGURE.test(tag[0]))
+            return true;
+        if (!tag[0].endsWith("/>"))
+            open.push(marked);
+    }
+    return false;
+}
 /** Refuses a series that could not be filled into a placeholder, where theme.json is read. */
 function checkSeries(name, series) {
     for (const [key, table] of Object.entries(series ?? {})) {
@@ -27664,11 +27972,14 @@ function renderSprite(sprite, context = {}) {
         filled = true;
         return valueFor(sprite, key, context);
     });
-    // A value can start a setting of its own in a style, or name an element in a begin: those are checked again.
+    // A value can start a setting of its own in a style, or name an element in a begin: those are checked again. A
+    // style is refused, not dropped: dropped, how large a drawing is would depend on which way its route ends.
     if (filled) {
         markup = markup.replace(REFILLED, (all, space, name, value) => {
             const kept = (0, svg_asset_1.refilled)(name, value);
-            return kept === undefined ? "" : `${space}${name}="${kept}"`;
+            if (kept === undefined)
+                throw new Error(`sprite "${sprite.name}": a value filled into its style starts a setting the cleaner takes out`);
+            return `${space}${name}="${kept}"`;
         });
     }
     markup = markup.split(HOLE).join(children);
@@ -28608,7 +28919,7 @@ function scopedRule(head, body, scope, cleaning) {
         return "";
     }
     if (atRule) {
-        warn(`at-rule left unscoped: ${truncate(own)}`);
+        warn(`the animation in ${truncate(own)} is named for the whole page the chart is shown on: give it a name no page would use, such as one that starts with your theme's id`);
         return `${own} {${body}}`;
     }
     if (COUNTING.test(own))
@@ -28653,7 +28964,6 @@ function ruleProblem(head, body, atRule) {
         return "its selector starts with >, + or ~";
     return undefined;
 }
-/** Shortened for a message, and without characters that would move a terminal's cursor. */
 /** Text from a theme, shortened and on one line, for a message. A name from theme.json can be as long as the file. */
 function truncate(value, most = 60) {
     const plain = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
