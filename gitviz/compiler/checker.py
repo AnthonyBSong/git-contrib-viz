@@ -21,7 +21,7 @@ import string
 import unicodedata
 from pathlib import Path
 
-from gitviz_dsl.nodes import PACMAN, Background, Bonus, Effect, Figure, Layout, Pick, Sprite
+from gitviz_dsl.nodes import PACMAN, Background, Bonus, Current, Effect, Figure, Layout, Pick, Sprite
 
 from .errors import CompilerError
 from .lowering import figure_names, mix_names
@@ -173,8 +173,8 @@ class Checker:
         spacing = theme.follower_spacing
         if spacing is not PACMAN and not (is_whole(spacing) and 1 <= spacing <= LARGEST_NUMBER):
             self.error(theme, "follower_spacing", f"follower_spacing must be a whole number from 1 to {LARGEST_NUMBER} (got {show(spacing)})")
-        if theme.formation is not PACMAN and theme.formation not in ("single", "train"):
-            self.error(theme, "formation", f'formation must be "single" or "train" (got {show(theme.formation)})')
+        if theme.formation is not PACMAN and theme.formation not in ("single", "train", "split"):
+            self.error(theme, "formation", f'formation must be "single", "train" or "split" (got {show(theme.formation)})')
 
         self.check_page()
 
@@ -365,6 +365,9 @@ class Checker:
         names = list(self.own_sprites) + self.base_sprites
         if name in names:
             return True
+        if name == "Current":
+            self.error(node, setting, f'{what}: there is no sprite called "Current". To keep the drawing the figure already shows, write Current without quotes, in up= or down=')
+            return False
         if not self.names_known:
             return False  # not reported: it may be one of the names the sprite list's own mistake hides
         if name not in self.hints:
@@ -459,7 +462,9 @@ class Checker:
             self.error(figure, "sprite", f"{what} needs a sprite, or both right= and left=")
         for pose in ("sprite",) + DIRECTIONS:
             name = getattr(figure, pose)
-            if name is not None:
+            if name is Current and pose not in ("up", "down"):
+                self.error(figure, pose, f"{what} {pose}=Current: only up= and down= can keep the drawing the figure already shows")
+            elif name is not None and name is not Current:
                 self.check_name(figure, pose, f"{what} {pose}", name)
         if not isinstance(figure.rotate, bool):
             self.error(figure, "rotate", f"{what} rotate must be True or False")

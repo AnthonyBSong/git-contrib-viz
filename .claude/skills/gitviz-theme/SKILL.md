@@ -47,9 +47,10 @@ the compiler by its path, for example
 | the four ghosts | `followers` | a list of any number of `Figure(...)`; `[]` for none |
 
 Which day gets what: a day with contributions holds a pellet, or now and then a
-bonus. An empty day the leader's route passes through is floor. The other empty
-days are walls. So the number of walls depends on the calendar; a year with 180
-empty days has roughly 100 walls. A pellet or bonus has no floor tile under it:
+bonus. The routes are planned first, and an empty day that no figure walks is a
+wall, except that large blocks of wall get a little floor. The other empty days
+are floor. So the number of walls depends on the calendar and the formation; a
+year with 180 empty days has roughly 90 walls. A pellet or bonus has no floor tile under it:
 the page background shows around it and after it is eaten. Tell anyone who asks
 for a floor, and offer `background` if they want one colour everywhere.
 
@@ -64,8 +65,8 @@ script without running it, so these are errors: variables, loops, functions,
 f-strings, arithmetic, any import other than `from gitviz_dsl import ...`.
 Write every value out in place, even when that repeats a line.
 
-Everything is imported from `gitviz_dsl`: `Background`, `Bonus`, `Effect`,
-`Figure`, `Layout`, `Pick`, `Sprite`, `Theme`.
+Everything is imported from `gitviz_dsl`: `Background`, `Bonus`, `Current`,
+`Effect`, `Figure`, `Layout`, `Pick`, `Sprite`, `Theme`.
 
 ```python
 from gitviz_dsl import Bonus, Effect, Figure, Pick, Sprite, Theme
@@ -134,7 +135,7 @@ followers because the author wanted three; any number works.
 | `name` | The title. Defaults to the folder's name. |
 | `description`, `author`, `homepage` | Text about the theme. |
 | `follower_spacing` | Whole number of steps between one figure and the next. |
-| `formation` | What is drawn when nobody passes `--formation`: `"train"` for the leader and followers, `"single"` for the leader alone. For a theme with no followers at all, use `followers=[]`. |
+| `formation` | What is drawn when nobody passes `--formation`: `"train"` for the leader and followers, `"single"` for the leader alone, `"split"` for all of them dropped on the chart, each eating its own share. For a theme with no followers at all, use `followers=[]`. |
 | `background` | `Background(dark="#0d1117", light="#ffffff")`. A colour is `#rgb`, `#rrggbb` or a word like `black`. |
 | `layout` | `Layout(cell_size=14, cell_gap=2, padding=20, step_duration=0.08)`. `step_duration` is seconds per step. |
 
@@ -165,8 +166,8 @@ days that hold a bonus, from 0 to 1. The number of bonus items is active days
 times `rate`, rounded down: 182 active days at 0.025 gives 4, and a low rate on
 a quiet calendar gives none, so the effect never happens there.
 
-`Effect(steps=..., swap={...})`: for `steps` steps after the leader eats a
-bonus, a figure drawn with a sprite on the left of `swap` is drawn with the
+`Effect(steps=..., swap={...})`: for `steps` steps after a bonus is eaten (by
+the leader, or in split by any figure), a figure drawn with a sprite on the left of `swap` is drawn with the
 one on the right. A step lasts `step_duration` seconds, 0.08 unless `layout`
 changes it, so 3 seconds is about 38 steps (seconds / 0.08). Eating another
 bonus while the effect is running starts the count again, so a high `rate`
@@ -178,13 +179,19 @@ optional `up=` and `down=`. The two can be combined: a direction that is not
 given is drawn with the first sprite, so
 `Figure("fish-front", right="fish-right", left="fish-left")` shows the front
 view going up and down. With no first sprite, up is drawn as `right` and down
-as `left`. `rotate=True` spins the drawing to face its heading.
+as `left`. `rotate=True` spins the drawing to face its heading. `up=Current` or
+`down=Current` keeps whatever the figure shows when it turns that way (a zombie
+walking left that turns up stays facing left); `Current` is only for `up=` and
+`down=`, and is imported with the classes. A left profile can be its own file,
+`Sprite("survivor-left", file="sprites/survivor-left.svg")`, instead of a
+mirror.
 
-The route is not one unbroken line. At a dead end the figure jumps to the next
-cell it has not visited, which can be several cells away, and it faces the way
-that cell is entered from its neighbour, not the way it travelled. So an up or
-down drawing sometimes shows during a sideways jump. That is how the renderer
-works, not a mistake in the theme.
+The route moves one cell per step, and a figure faces the way it moves. It walks
+back over eaten cells to reach the next contribution, and turns around at dead
+ends. In a train the route keeps off where the followers will stand, so no two
+figures meet; where it has no way round them, the followers that would meet
+another are left out. That happens mostly on a small chart or a year with few
+contributions, or with followers close together.
 
 ## Things that go wrong
 
@@ -286,7 +293,7 @@ What to check:
   holds them all, and each has an `<animate attributeName="opacity">` list with
   one value per step: 1 when shown, 0 when hidden. To confirm an effect, find
   the swapped-in drawing's list: its runs of 1s should be `steps` long and
-  start where the leader eats a bonus.
+  start where a figure eats a bonus (the leader, or in split any figure).
 
 ## Where to look for more
 

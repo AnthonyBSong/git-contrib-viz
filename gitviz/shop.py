@@ -393,7 +393,7 @@ def draw(folder, text):
             how = ", with each mix's largest drawing in all its cells" if manifest == largest and manifest not in ways else ""
             (copy / OUTPUT_NAME).write_text(manifest, encoding="utf-8")
             for calendar in calendars:
-                for formation in ("single", "train"):
+                for formation in ("single", "train", "split"):
                     try:
                         run = render(where, calendar, formation)
                     except subprocess.TimeoutExpired:

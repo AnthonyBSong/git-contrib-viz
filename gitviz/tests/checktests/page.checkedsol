@@ -1,7 +1,7 @@
 2:10 error: name must be text (got "")
 3:12 error: author must be text (got 5)
 4:22 error: follower_spacing must be a whole number from 1 to 10000 (got 0)
-5:15 error: formation must be "single" or "train" (got "swarm")
+5:15 error: formation must be "single", "train" or "split" (got "swarm")
 6:32 error: background dark must be a colour like "#0d1117" or "black" (got 0)
 6:41 error: background light must be a colour like "#0d1117" or "black" (got "#fff\" stroke=\"red")
 7:29 error: layout cell_size must be a number above 0, at most 10000 (got 0)

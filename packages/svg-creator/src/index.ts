@@ -11,7 +11,7 @@
  * `keyTimes` list and one duration, which is what keeps a train in lockstep.
  */
 
-import type { CellType, PathStep, TraversalGrid } from "@git-contrib-viz/grid";
+import { placeWalls, seededRandom, slowDown, splitRoutes, trainOffsets, type CellType, type PathStep, type TraversalGrid } from "@git-contrib-viz/grid";
 import {
   chooseFormation,
   placeSprite,
@@ -40,12 +40,15 @@ const MAX_SVG_LENGTH = 32 * 1024 * 1024;
 export interface SvgOptions {
   /**
    * `single` draws the leader alone; `train` adds the theme's followers trailing
-   * behind it. Defaults to the theme's own preference.
+   * behind it; `split` drops them all on the grid, each eating its own share.
+   * Defaults to the theme's own preference.
    */
   formation?: Formation | null;
   colorScheme?: ColorScheme;
   /** Overrides the `<title>`, which screen readers announce. */
   title?: string;
+  /** In `split`, the routes `splitRoutes` planned for this grid and theme, when they are planned already. */
+  splitRoutes?: PathStep[][];
 }
 
 export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions = {}): string {
@@ -59,16 +62,43 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
   const bg = theme.background[colorScheme] ?? theme.background.dark;
   const title = options.title ?? `GitHub Contributions — ${theme.name}`;
 
-  const n = grid.path.length;
+  // Where each figure is on each step. Every route has the same number of steps.
+  let figures = formation === "single" ? [theme.leader] : [theme.leader, ...theme.followers];
+  let routes: PathStep[][];
+  if (formation === "split") {
+    routes = options.splitRoutes ?? splitRoutes(grid, figures.length);
+    figures = figures.slice(0, routes.length);
+  } else {
+    // A follower `k` steps behind is where the leader was `k` steps ago, round the route: the route ends where it
+    // starts, so its last step and its first are one place, counted once. When the animation starts again the
+    // followers are still behind the leader, on its way back home. On a route too short for the train they are
+    // spread round it instead, and one that would meet another figure is left out.
+    const steps = Math.max(1, grid.path.length - 1);
+    const offsets = formation === "single" ? [] : trainOffsets(grid.path, theme.followers.map((follower) => follower.offset));
+    const kept = theme.followers.flatMap((figure, j) => (offsets[j] === undefined ? [] : [{ figure, offset: offsets[j]! }]));
+    figures = [theme.leader, ...kept.map(({ figure }) => figure)];
+    routes = [grid.path, ...kept.map(({ offset }) => grid.path.map((_, i) => grid.path[(((i - offset) % steps) + steps) % steps]))];
+  }
+  // A short loop is slowed down, so that a quiet year does not flicker.
+  routes = slowDown(routes);
+  // The walls go where no figure walks.
+  const map = placeWalls(grid, routes);
+  // Following, only the leader eats. Split, everyone does.
+  const eaters = formation === "split" ? routes : routes.slice(0, 1);
+
+  const n = routes[0]?.length ?? 0;
   if (n === 0) {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="${bg}"/></svg>`;
   }
 
   const totalDuration = n * stepDuration;
 
-  // Shared keyTimes string — same for the leader AND every follower.
-  const keyTimes = grid.path
-    .map((_, i) => (n === 1 ? "0" : (i / (n - 1)).toFixed(4)))
+  // Shared keyTimes string — same for the leader AND every follower. One decimal more than it takes to tell the steps
+  // apart, and at least four: a route over 1,000 steps, from a calendar of several years, gets more.
+  const digits = Math.max(4, Math.ceil(Math.log10(Math.max(1, n - 1))) + 1);
+  const tiny = 10 ** -digits;
+  const keyTimes = routes[0]
+    .map((_, i) => (n === 1 ? "0" : (i / (n - 1)).toFixed(digits)))
     .join(";");
 
   // Sprites go into <defs> when a figure or a cell uses them, and so does every sprite a mix can deal (below):
@@ -91,9 +121,10 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
 
   // ── Eat-time lookup: "col,row" → step index ──
   const eatTime = new Map<string, number>();
-  grid.path.forEach((s, i) => {
-    if (s.eating) eatTime.set(`${s.col},${s.row}`, i);
-  });
+  for (const route of eaters)
+    route.forEach((s, i) => {
+      if (s.eating) eatTime.set(`${s.col},${s.row}`, i);
+    });
 
   // ── Grid cells ──
   // What each kind of cell is drawn with. A bonus falls back to the pellet when
@@ -111,18 +142,18 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
     const mix = mixes[type];
     if (!mix) continue;
 
-    const cells = grid.cells.flat().filter((cell) => cell.cellType === type);
+    const cells = map.cells.flat().filter((cell) => cell.cellType === type);
     const names = dealSprites(mix, cells.length);
 
     cells.forEach((cell, i) => {
-      // A collectible disappears the moment the leader arrives.
+      // A collectible disappears the moment the figure that eats it arrives.
       const arrival = eatTime.get(`${cell.col},${cell.row}`);
       let eatAnim = "";
       if (arrival !== undefined) {
-        const t0 = Math.min(Math.max(0.0001, arrival / Math.max(1, n - 1)), 0.9998); // below t1, or a browser drops the fade
-        const t1 = Math.min(t0 + 0.005, 0.9999);
+        const t0 = Math.min(Math.max(tiny, arrival / Math.max(1, n - 1)), 1 - 2 * tiny); // below t1, or a browser drops the fade
+        const t1 = Math.min(t0 + Math.min(0.005, 2 / Math.max(1, n - 1)), 1 - tiny); // gone within two steps
         eatAnim = `<animate attributeName="opacity" values="1;1;0;0"
-            keyTimes="0;${t0.toFixed(4)};${t1.toFixed(4)};1"
+            keyTimes="0;${t0.toFixed(digits)};${t1.toFixed(digits)};1"
             dur="${totalDuration}s" repeatCount="indefinite"/>`;
       }
 
@@ -134,22 +165,22 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
 
   // ── Bonus effect: the steps that fall inside the window after a bonus is eaten ──
   const effect = theme.collectibles.bonus?.effect;
-  const boosted = grid.path.map(() => false);
+  const boosted = routes[0].map(() => false);
   if (effect) {
-    grid.path.forEach((s, i) => {
-      if (grid.cells[s.col][s.row].cellType !== "bonus") return;
-      for (let k = i; k < i + effect.duration && k < n; k++) boosted[k] = true;
-    });
+    for (const route of eaters)
+      route.forEach((s, i) => {
+        if (!s.eating || grid.cells[s.col][s.row].cellType !== "bonus") return;
+        for (let k = i; k < i + effect.duration && k < n; k++) boosted[k] = true;
+      });
   }
 
   // ── Figures ──
   const context = {
-    grid, theme, sprite, keyTimes, totalDuration, step, padding, cellSize,
+    theme, sprite, keyTimes, totalDuration, step, padding, cellSize,
     boosted, swap: effect?.swap ?? {},
   };
-  const leader = counted(renderFigure(theme.leader, context));
-  const followers =
-    formation === "train" ? theme.followers.map((f) => counted(renderFigure(f, context))) : [];
+  const leader = counted(renderFigure(figures[0], routes[0], context));
+  const followers = figures.slice(1).map((figure, i) => counted(renderFigure(figure, routes[i + 1], context)));
   // Every drawing a mix can deal is carried, whichever this calendar dealt: which drawings a chart carries does not
   // depend on the calendar.
   for (const mix of Object.values(mixes)) for (const variant of mix ?? []) sprite(variant.sprite);
@@ -159,16 +190,16 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
   const content = `  <title>${escapeText(title)}</title>
   <rect width="${width}" height="${height}" fill="${bg}" rx="6"/>
 ${defs}
-  <!-- Walls (inactive, no active neighbors) -->
+  <!-- Walls (empty days no figure walks) -->
   ${drawn.wall.join("\n  ")}
 
-  <!-- Floor / corridors (inactive, adjacent to active) -->
+  <!-- Floor (the other empty days) -->
   ${drawn.floor.join("\n  ")}
 
-  <!-- Collectibles (disappear as the leader eats them) -->
+  <!-- Collectibles (disappear when eaten) -->
   ${[...drawn.pellet, ...drawn.bonus].join("\n  ")}
 
-  <!-- Followers — trailing the leader at fixed offsets (snake chain, no growth) -->
+  <!-- Followers -->
   ${followers.join("\n")}
 
   <!-- Leader -->
@@ -220,18 +251,7 @@ function dealSprites(mix: SpriteVariant[], total: number): string[] {
   return names.slice(0, total);
 }
 
-/** A tiny repeatable random number generator (mulberry32), returning 0 ≤ n < 1. */
-function seededRandom(seed: number): () => number {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 interface FigureContext {
-  grid: TraversalGrid;
   theme: Theme;
   sprite: (name: string) => ResolvedSprite;
   keyTimes: string;
@@ -245,23 +265,21 @@ interface FigureContext {
   swap: Record<string, string>;
 }
 
-/**
- * Draws one figure and animates it along the path.
- *
- * A follower with offset `k` occupies the leader's position from `k` steps ago, so
- * the whole train walks the same route without any of them needing to know about
- * each other. Before the animation is `k` steps old they all pile on the start
- * cell, which is what makes the train emerge from a single point.
- */
-function renderFigure(figure: ResolvedFigure, context: FigureContext): string {
-  const { grid, keyTimes, totalDuration, step, padding, cellSize } = context;
+/** Draws one figure and animates it along its route, one step per keyframe. */
+function renderFigure(figure: ResolvedFigure, route: PathStep[], context: FigureContext): string {
+  const { keyTimes, totalDuration, step, padding, cellSize } = context;
 
-  const at = (i: number): PathStep => grid.path[Math.max(0, i - figure.offset)];
-  const headings = grid.path.map((_, i) => at(i).direction);
+  // Which way the figure faces on each step. Going a way it keeps, it faces the way it faced before: at first, the
+  // way it faced at the end, since the animation goes round.
+  const headings: Direction[] = [];
+  let facing: Direction = "right";
+  for (const at of route) if (!figure.keep.includes(at.direction)) facing = at.direction;
+  for (const at of route) {
+    if (!figure.keep.includes(at.direction)) facing = at.direction;
+    headings.push(facing);
+  }
 
-  const translate = grid.path
-    .map((_, i) => `${padding + at(i).col * step},${padding + at(i).row * step}`)
-    .join(";");
+  const translate = route.map((at) => `${padding + at.col * step},${padding + at.row * step}`).join(";");
 
   // Sprite-declared direction series become per-step animation values.
   const series = (table: DirectionSeries): string => headings.map((d) => table[d]).join(";");
@@ -272,7 +290,7 @@ function renderFigure(figure: ResolvedFigure, context: FigureContext): string {
   const inner = figure.rotate
     ? `<g>
       <animateTransform attributeName="transform" type="rotate"
-        values="${grid.path.map((_, i) => `${DIR_ANGLE[at(i).direction]},${cellSize / 2},${cellSize / 2}`).join(";")}"
+        values="${headings.map((heading) => `${DIR_ANGLE[heading]},${cellSize / 2},${cellSize / 2}`).join(";")}"
         keyTimes="${keyTimes}"
         dur="${totalDuration}s" repeatCount="indefinite" calcMode="discrete"/>
       ${body}

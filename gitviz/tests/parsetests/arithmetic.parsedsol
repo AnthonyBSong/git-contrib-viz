@@ -1,1 +1,1 @@
-1:32 error: only Background, Bonus, Effect, Figure, Layout, Pick, Sprite, Theme, text, numbers, True, False, None, [lists] and {tables} can be used here
+1:32 error: only Background, Bonus, Effect, Figure, Layout, Pick, Sprite, Theme, text, numbers, True, False, None, Current, [lists] and {tables} can be used here

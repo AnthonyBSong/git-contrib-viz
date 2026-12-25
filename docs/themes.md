@@ -67,8 +67,8 @@ This page describes the `theme.json` that comes out.
   "sprites": { /* see below */ },
 
   "terrain": {
-    "wall": "hedge",              // inactive day walled in by other inactive days
-    "floor": "ground"             // inactive day the leader walks through
+    "wall": "hedge",              // inactive day no figure walks
+    "floor": "ground"             // any other inactive day
   },                              // both optional — omit to draw nothing
 
   "collectibles": {
@@ -88,7 +88,7 @@ This page describes the `theme.json` that comes out.
     "followerSpacing": 4          // steps between figures in a train (default 4)
   },
 
-  "defaultFormation": "single"    // "single" or "train"
+  "defaultFormation": "single"    // "single", "train" or "split"
 }
 ```
 
@@ -137,8 +137,9 @@ always draw the same picture.
 
 ## When the bonus is eaten
 
-A theme can say what changes for a while after the leader eats a bonus item. In
-Pac-Man terms: eat the cherry, the ghosts turn blue.
+A theme can say what changes for a while after a bonus item is eaten: by the
+leader, or in `split` by any figure. In Pac-Man terms: eat the cherry, the
+ghosts turn blue.
 
 ```jsonc
 "collectibles": {
@@ -159,7 +160,8 @@ Pac-Man terms: eat the cherry, the ghosts turn blue.
 
 For `duration` steps after each bonus, every moving figure — the leader and the
 followers — that would be drawn with a sprite on the left is drawn with the one on
-the right instead. They all change on the same step, and change back together.
+the right instead. They all change on the same step, and change back together,
+at the latest when the loop starts again.
 
 `swap` works on sprite names, so a figure with a sprite per direction needs one
 line per direction (`"dog_left": "dog_left_scared"`, `"dog_right": …`). A swapped
@@ -223,6 +225,8 @@ base sprite's `<symbol>`, so mirroring costs no extra bytes:
 ## Figures
 
 A figure is something that moves along the path. The leader eats; followers trail it.
+In the `split` formation every figure eats instead: each is dropped on the chart and
+eats its own share, and `offset` is not used.
 
 ```jsonc
 {
@@ -249,10 +253,27 @@ Two ways to face the direction of travel, and the choice matters:
   sprite cost nothing; a figure whose four directions resolve to one sprite is
   drawn once, with no swapping at all.
 
+`keep` lists `"up"`, `"down"` or both: going that way, the figure keeps the
+drawing it already shows, so a corgi walking left that turns up keeps facing
+left. When the animation starts, and each time it starts again, a figure faces
+the way it faced at the end; one that never goes a way it does not keep shows
+its `right` drawing. A kept
+direction has no sprite of its own (giving it one is an error, since it would
+never be drawn), and with `rotate` the figure keeps its angle too.
+
+```jsonc
+{ "sprites": { "right": "corgi_right", "left": "corgi_left" }, "keep": ["up", "down"] }
+```
+
 `offset` is for followers only — the leader must stay in lockstep with the path,
 since collectibles disappear on the step they are eaten at. `offset` defaults to
 `followerSpacing × (position + 1)`, which is what makes a train
 walk in lockstep — each follower simply occupies where the leader was N steps ago.
+Followers never meet the leader or each other: the route is planned around them.
+On a route too short for the train, the followers are spaced evenly round it
+instead. Where the route has no way round them, one that would still stand on
+or pass another figure is left out. That happens mostly on a small chart or a
+year with few contributions, or with followers close together.
 
 ## Placeholders
 
@@ -280,7 +301,7 @@ A placeholder's name is letters, digits and `_`, and does not start with a digit
 `children`, `keyTimes` and `dur` are the renderer's own: a var or a series cannot
 be called that. A cell (wall, floor, pellet, bonus) has no vars and no heading, so
 its sprite may hold `{{children}}` and nothing else. Both are checked when the
-theme is read, and so is every name a figure's sprites ask for, in either
+theme is read, and so is every name a figure's sprites ask for, in every
 formation and after a bonus too.
 Placeholders are filled in `inline` markup that has no `viewBox`: that markup is
 pasted fresh into every cell. A drawing with a `viewBox`, and every `file`, is

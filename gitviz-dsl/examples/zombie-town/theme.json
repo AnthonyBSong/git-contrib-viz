@@ -91,35 +91,43 @@
     "leader": {
       "sprites": {
         "right": "survivor-right",
-        "left": "survivor-left",
-        "up": "survivor-right",
-        "down": "survivor-left"
-      }
+        "left": "survivor-left"
+      },
+      "keep": [
+        "up",
+        "down"
+      ]
     },
     "followers": [
       {
         "sprites": {
           "right": "zombie-right",
-          "left": "zombie-left",
-          "up": "zombie-right",
-          "down": "zombie-left"
-        }
+          "left": "zombie-left"
+        },
+        "keep": [
+          "up",
+          "down"
+        ]
       },
       {
         "sprites": {
           "right": "zombie-right",
-          "left": "zombie-left",
-          "up": "zombie-right",
-          "down": "zombie-left"
-        }
+          "left": "zombie-left"
+        },
+        "keep": [
+          "up",
+          "down"
+        ]
       },
       {
         "sprites": {
           "right": "zombie-right",
-          "left": "zombie-left",
-          "up": "zombie-right",
-          "down": "zombie-left"
-        }
+          "left": "zombie-left"
+        },
+        "keep": [
+          "up",
+          "down"
+        ]
       }
     ],
     "followerSpacing": 4

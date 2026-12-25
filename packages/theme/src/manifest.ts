@@ -306,8 +306,8 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
   }
 
   const defaultFormation = manifest.defaultFormation ?? (followers.length > 0 ? "train" : "single");
-  if (defaultFormation !== "single" && defaultFormation !== "train") {
-    fail(`"defaultFormation" must be "single" or "train" (got ${quote(defaultFormation)})`);
+  if (!FORMATIONS.includes(defaultFormation)) {
+    fail(`"defaultFormation" must be "single", "train" or "split" (got ${quote(defaultFormation)})`);
   }
 
   return {
@@ -387,14 +387,26 @@ function resolveFigure(
     fail(`${field} must set "sprite" or "sprites"`);
   }
 
+  const keep = spec.keep ?? [];
+  if (!Array.isArray(keep) || keep.some((way) => way !== "up" && way !== "down") || new Set(keep).size !== keep.length) {
+    fail(`${field}.keep must list "up", "down" or both: the directions in which the figure keeps the drawing it shows (got ${quote(spec.keep)})`);
+  }
+  for (const way of keep) {
+    if (spec.sprites?.[way] !== undefined) {
+      fail(`${field}.sprites.${way} is never drawn, because "keep" lists "${way}": remove one of the two`);
+    }
+  }
+
   const sprites = {} as Record<Direction, string>;
   for (const direction of DIRECTIONS) {
     const name = spec.sprites?.[direction] ?? spec.sprite;
+    if (name === undefined && keep.includes(direction)) continue; // never drawn
     if (name === undefined) {
       fail(`${field} has no sprite for direction "${direction}" (add it to "sprites", or set "sprite")`);
     }
     sprites[direction] = requireSprite(name, spec.sprites?.[direction] === undefined ? `${field}.sprite` : `${field}.sprites.${direction}`);
   }
+  for (const direction of keep) sprites[direction] = sprites.right;
 
   const offset = spec.offset ?? defaultOffset;
   if (!Number.isInteger(offset) || offset < 0) {
@@ -413,6 +425,7 @@ function resolveFigure(
   return {
     id: spec.id ?? fallbackId,
     sprites,
+    keep: [...keep],
     rotate: spec.rotate === true,
     offset,
     vars: { ...spec.vars },
@@ -445,11 +458,13 @@ function nonNegative(
   return value;
 }
 
+export const FORMATIONS: Formation[] = ["single", "train", "split"];
+
 /** The formation a caller ends up with, given the theme's default and any override. */
 export function chooseFormation(theme: Theme, requested?: Formation | null): Formation {
   const formation = requested ?? theme.defaultFormation;
-  if (formation !== "single" && formation !== "train") {
-    throw new Error(`unknown formation "${formation}" (expected "single" or "train")`);
+  if (!FORMATIONS.includes(formation)) {
+    throw new Error(`unknown formation "${formation}" (expected "single", "train" or "split")`);
   }
   return formation;
 }

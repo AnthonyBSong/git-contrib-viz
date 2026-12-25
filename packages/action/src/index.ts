@@ -7,8 +7,7 @@ import type { ColorScheme, Formation } from "@git-contrib-viz/theme";
 /**
  * GitHub Action front-end. Reads inputs, hands them to the shared pipeline and
  * writes the result. Inputs fall back to environment variables so the same code
- * path runs locally, and `theme`/`formation` default to the original Pac-Man train
- * so existing workflows keep producing exactly what they produced before.
+ * path runs locally, and `theme`/`formation` default to the Pac-Man train, as before.
  */
 async function main(): Promise<void> {
   const token = core.getInput("github_token") || process.env.GH_TOKEN || "";
@@ -21,8 +20,8 @@ async function main(): Promise<void> {
   if (!token) throw new Error("github_token input (or GH_TOKEN env var) is required");
   if (!username) throw new Error("github_user_name input (or USERNAME env var) is required");
 
-  if (formationInput && formationInput !== "single" && formationInput !== "train") {
-    throw new Error(`formation input must be "single" or "train" (got "${formationInput}")`);
+  if (formationInput && formationInput !== "single" && formationInput !== "train" && formationInput !== "split") {
+    throw new Error(`formation input must be "single", "train" or "split" (got "${formationInput}")`);
   }
   if (colorScheme !== "dark" && colorScheme !== "light") {
     throw new Error(`color_scheme input must be "dark" or "light" (got "${colorScheme}")`);
@@ -43,7 +42,7 @@ async function main(): Promise<void> {
   const counts = summarizeGrid(result.grid);
   core.info(
     `  Grid: ${result.grid.cols} cols × ${result.grid.rows} rows, ` +
-      `${result.grid.path.length} path steps, ${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`
+      `${result.steps} path steps, ${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`
   );
   for (const warning of result.warnings) core.warning(warning);
 

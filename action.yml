@@ -18,10 +18,10 @@ inputs:
     description: 'Background color scheme: dark or light'
     default: 'dark'
   theme:
-    description: 'Skin to draw with: a built-in id (pacman, dogs) or a path to a directory containing theme.json'
+    description: 'Skin to draw with: a built-in id (pacman, dogs), the id of a theme folder in ./themes, or a path to a directory containing theme.json'
     default: 'pacman'
   formation:
-    description: 'How many figures walk the path: single (one figure) or train (followers trailing behind). Empty uses the theme default.'
+    description: 'How the figures move: single (one figure), train (followers trailing behind) or split (each figure eats its own part of the chart). Empty uses the theme default.'
     default: ''
 
 outputs:
@@ -30,7 +30,7 @@ outputs:
   theme:
     description: 'Id of the theme that was used'
   formation:
-    description: 'Formation that was used: single or train'
+    description: 'Formation that was used: single, train or split'
 
 runs:
   using: 'node20'

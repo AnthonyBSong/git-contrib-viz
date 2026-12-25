@@ -2,48 +2,53 @@
   "schemaVersion": 1,
   "id": "dogs",
   "name": "Dogs",
-  "description": "A shiba leads the pack through the yard, collecting bones.",
+  "description": "Four dogs share out a grassy yard, each collecting the bones on its own patch.",
   "background": {
     "dark": "#0d1117",
-    "light": "#ffffff"
+    "light": "#0d1117"
   },
   "sprites": {
-    "box": {
-      "inline": "<rect x=\"1\" y=\"1\" width=\"12\" height=\"12\" rx=\"1.5\"\n    fill=\"#c08a5e\" stroke=\"#5a3424\" stroke-width=\"1.5\"/>"
+    "grass": {
+      "inline": "<rect x=\"1\" y=\"1\" width=\"12\" height=\"12\" rx=\"1.5\"\n    fill=\"#3f8f3a\" stroke=\"#24572a\" stroke-width=\"1.5\"/>"
     },
     "yard": {
       "inline": "<rect x=\"2\" y=\"2\" width=\"10\" height=\"10\" rx=\"2\" fill=\"#161b22\"/>"
     },
     "bone": {
       "file": "sprites/bone.svg",
-      "scale": 0.75
+      "scale": 0.6
     },
     "big-bone": {
-      "file": "sprites/bone.svg"
+      "file": "sprites/bone.svg",
+      "scale": 0.85
     },
     "shiba": {
-      "file": "sprites/shiba.svg"
+      "file": "sprites/shiba.svg",
+      "scale": 1.5
     },
     "shiba-left": {
       "from": "shiba",
       "flipX": true
     },
     "corgi": {
-      "file": "sprites/corgi.svg"
+      "file": "sprites/corgi.svg",
+      "scale": 1.5
     },
     "corgi-left": {
       "from": "corgi",
       "flipX": true
     },
     "dachshund": {
-      "file": "sprites/dachshund.svg"
+      "file": "sprites/dachshund.svg",
+      "scale": 1.5
     },
     "dachshund-left": {
       "from": "dachshund",
       "flipX": true
     },
     "german": {
-      "file": "sprites/german.svg"
+      "file": "sprites/german.svg",
+      "scale": 1.5
     },
     "german-left": {
       "from": "german",
@@ -51,7 +56,7 @@
     }
   },
   "terrain": {
-    "wall": "box",
+    "wall": "grass",
     "floor": "yard"
   },
   "collectibles": {
@@ -65,38 +70,46 @@
     "leader": {
       "sprites": {
         "right": "shiba",
-        "left": "shiba-left",
-        "up": "shiba",
-        "down": "shiba-left"
-      }
+        "left": "shiba-left"
+      },
+      "keep": [
+        "up",
+        "down"
+      ]
     },
     "followers": [
       {
         "sprites": {
           "right": "corgi",
-          "left": "corgi-left",
-          "up": "corgi",
-          "down": "corgi-left"
-        }
+          "left": "corgi-left"
+        },
+        "keep": [
+          "up",
+          "down"
+        ]
       },
       {
         "sprites": {
           "right": "dachshund",
-          "left": "dachshund-left",
-          "up": "dachshund",
-          "down": "dachshund-left"
-        }
+          "left": "dachshund-left"
+        },
+        "keep": [
+          "up",
+          "down"
+        ]
       },
       {
         "sprites": {
           "right": "german",
-          "left": "german-left",
-          "up": "german",
-          "down": "german-left"
-        }
+          "left": "german-left"
+        },
+        "keep": [
+          "up",
+          "down"
+        ]
       }
     ],
     "followerSpacing": 4
   },
-  "defaultFormation": "train"
+  "defaultFormation": "split"
 }

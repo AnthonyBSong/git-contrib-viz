@@ -13,7 +13,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const { buildGrid } = require("../packages/grid/dist/index.js");
+const { buildGrid, placeWalls, slowDown, splitRoutes, trainOffsets } = require("../packages/grid/dist/index.js");
 const { createSvg } = require("../packages/svg-creator/dist/index.js");
 const theme = require("../packages/theme/dist/index.js");
 const { generate, summarizeGrid } = require("../packages/generator/dist/index.js");
@@ -36,20 +36,41 @@ function fixture() {
   return { weeks, totalContributions: 1000, username: "fixture" };
 }
 
+/** A year with a contribution on one day in ten: long empty stretches between them. */
+function sparse() {
+  const weeks = Array.from({ length: 53 }, (_, w) => ({
+    contributionDays: Array.from({ length: 7 }, (_, d) => ({ date: "2026-01-01", contributionCount: (w * 7 + d) % 10 === 3 ? 2 : 0 })),
+  }));
+  return { weeks, totalContributions: 37, username: "sparse" };
+}
+
+/** A year with a contribution every day: no maze at all. */
+function busy() {
+  const weeks = Array.from({ length: 53 }, () => ({
+    contributionDays: Array.from({ length: 7 }, () => ({ date: "2026-01-01", contributionCount: 4 })),
+  }));
+  return { weeks, totalContributions: 1484, username: "busy" };
+}
+
 // Every generated id holds a hash of what its theme holds. Tests that spell an id out leave it out.
 const unhashed = (text) => text.replace(/-[0-9a-f]{16}-sprite-/g, "-sprite-");
 
 const pacman = () => theme.loadTheme("pacman");
 const dogs = () => theme.loadTheme("dogs");
+/** The grid as the generator plans it for a theme's train: a route on which its followers never meet. */
+const trainGrid = (loaded, bonusRate = 0.025, calendar = fixture()) =>
+  buildGrid(calendar, { bonusRate, followers: loaded.followers.map((follower) => follower.offset) });
 
 // ─── Grid ────────────────────────────────────────────────────────────────────
 
-test("grid shape and cell counts are unchanged", () => {
+test("grid shape and cell counts", () => {
   const grid = buildGrid(fixture(), { bonusRate: 0.025 });
   assert.strictEqual(grid.cols, 52);
   assert.strictEqual(grid.rows, 7);
-  assert.strictEqual(grid.path.length, 301);
-  assert.deepStrictEqual(summarizeGrid(grid), { pellet: 203, floor: 93, wall: 63, bonus: 5 });
+  assert.strictEqual(grid.path.length, 365);
+  // The route is planned on open ground; the walls go where it never walks.
+  assert.deepStrictEqual(summarizeGrid(grid), { pellet: 203, floor: 156, bonus: 5 });
+  assert.deepStrictEqual(summarizeGrid(placeWalls(grid, [grid.path])), { pellet: 203, floor: 65, wall: 91, bonus: 5 });
 });
 
 test("a bonus rate of 0 leaves every active day a pellet", () => {
@@ -64,55 +85,272 @@ test("omitting options behaves like a theme with no bonus item", () => {
 
 test("every path step lands on a non-wall cell, and eats exactly the collectibles", () => {
   const grid = buildGrid(fixture(), { bonusRate: 0.025 });
+  const walled = placeWalls(grid, [grid.path]);
+  const been = new Set();
   for (const step of grid.path) {
-    const cell = grid.cells[step.col][step.row];
+    const cell = walled.cells[step.col][step.row];
     assert.notStrictEqual(cell.cellType, "wall", `path steps onto a wall at ${step.col},${step.row}`);
-    assert.strictEqual(step.eating, cell.cellType === "pellet" || cell.cellType === "bonus");
+    // A cell is eaten the first time the leader gets there, and walked over after that.
+    const first = !been.has(`${step.col},${step.row}`);
+    been.add(`${step.col},${step.row}`);
+    assert.strictEqual(step.eating, first && (cell.cellType === "pellet" || cell.cellType === "bonus"));
   }
   const eaten = new Set(grid.path.filter((s) => s.eating).map((s) => `${s.col},${s.row}`));
   const collectibles = grid.cells.flat().filter((c) => c.cellType === "pellet" || c.cellType === "bonus");
   assert.strictEqual(eaten.size, collectibles.length, "some collectibles are never reached");
 });
 
-test("consecutive path steps are adjacent, and the direction matches the move", () => {
-  const grid = buildGrid(fixture(), { bonusRate: 0.025 });
+/** Checks that a route moves one cell at a time, the way each step says, or stands still. */
+function assertWalks(route, label) {
   const delta = { right: [1, 0], left: [-1, 0], up: [0, -1], down: [0, 1] };
-  for (let i = 1; i < grid.path.length; i++) {
-    const from = grid.path[i - 1];
-    const to = grid.path[i];
+  for (let i = 1; i < route.length; i++) {
+    const from = route[i - 1];
+    const to = route[i];
+    if (to.col === from.col && to.row === from.row) continue;
     const [dc, dr] = delta[to.direction];
-    // DFS backtracks by re-entering an earlier cell, so only forward moves are
-    // checked for adjacency; what must always hold is that a step never claims a
-    // direction it did not travel.
-    if (Math.abs(to.col - from.col) + Math.abs(to.row - from.row) === 1) {
-      assert.strictEqual(to.col - from.col, dc, `step ${i} direction disagrees with its move`);
-      assert.strictEqual(to.row - from.row, dr, `step ${i} direction disagrees with its move`);
+    assert.deepStrictEqual([to.col - from.col, to.row - from.row], [dc, dr], `${label} step ${i} jumps from ${from.col},${from.row} to ${to.col},${to.row} going ${to.direction}`);
+  }
+}
+
+test("every step moves one cell, the way it says: the route never jumps", () => {
+  for (const calendar of [fixture(), sparse(), busy()]) {
+    const grid = buildGrid(calendar, { bonusRate: 0.025 });
+    assertWalks(grid.path, "leader");
+    assert.ok(grid.path.slice(1).every((step, i) => step.col !== grid.path[i].col || step.row !== grid.path[i].row), "the leader stood still");
+    const collectibles = grid.cells.flat().filter((c) => c.cellType === "pellet" || c.cellType === "bonus");
+    assert.strictEqual(grid.path.filter((s) => s.eating).length, collectibles.length, "the leader missed something");
+  }
+});
+
+test("no figure ever jumps or meets another in the drawing, not even when the animation starts again", () => {
+  for (const calendar of [fixture(), sparse(), busy()]) {
+    {
+      for (const formation of ["single", "train", "split"]) {
+        // As the generator plans it: a train's route for its ghosts.
+        const grid = buildGrid(calendar, { bonusRate: 0.025, followers: formation === "train" ? [4, 8, 12, 16] : [] });
+        const svg = createSvg(grid, pacman(), { formation });
+        const figures = [...svg.matchAll(/type="translate"\s+values="([^"]+)"/g)].map((m) => m[1].split(";").map((xy) => xy.split(",").map(Number)));
+        assert.strictEqual(figures.length, formation === "single" ? 1 : 5);
+        // The last keyframe sits at the very end of the loop and is never shown: what is shown is every step
+        // before it, and then the first again.
+        const shown = figures.map((places) => places.slice(0, -1));
+        shown.forEach((places, j) => {
+          places.forEach(([x, y], i) => {
+            const [nx, ny] = places[(i + 1) % places.length];
+            assert.ok(Math.abs(nx - x) + Math.abs(ny - y) <= 16, `${formation} figure ${j} jumps from ${x},${y} to ${nx},${ny} after step ${i}`);
+          });
+        });
+        if (formation === "single") continue;
+        // Neither split nor train figures ever share a cell.
+        let shared = 0;
+        shown[0].forEach((_, i) => {
+          const places = shown.map((figure) => figure[i].join(","));
+          if (new Set(places).size < places.length) shared++;
+        });
+        if (formation === "split") assert.strictEqual(shared, 0, "split figures share a cell");
+        if (formation === "train") assert.strictEqual(shared, 0, "the train shares a cell");
+      }
     }
   }
+});
+
+test("in split, a quiet year with as many contributions as figures, or a few more, has every figure walk", () => {
+  // Dropped one on each contribution, or on the only one in its part of the chart, a figure would never move.
+  const year = (days) => ({
+    weeks: Array.from({ length: 53 }, (_, w) => ({
+      contributionDays: Array.from({ length: 7 }, (_, d) => ({ date: "2026-01-01", contributionCount: days.includes(w * 7 + d) ? 1 : 0 })),
+    })),
+  });
+  // Spread over the year, in its first weeks, in its last. (Packed into a few days, one can still be left with none.)
+  const years = [[37, 140, 231, 330, 360, 12, 99, 288], [3, 9, 15, 30, 41, 52, 60, 66], [301, 305, 312, 320, 333, 340, 352, 366]];
+  for (const figures of [4, 5])
+    for (let count = figures; count <= 8; count++)
+      for (const days of years) {
+        const routes = splitRoutes(buildGrid(year(days.slice(0, count))), figures);
+        const still = routes.filter((route) => new Set(route.map((step) => `${step.col},${step.row}`)).size === 1).length;
+        assert.strictEqual(still, 0, `${figures} figures on ${count} contributions: ${still} never move`);
+      }
+});
+
+test("a loop shorter than 25 steps is slowed down, each step held as long for every figure, so a quiet year does not flicker", async () => {
+  const year = (days) => ({
+    weeks: Array.from({ length: 53 }, (_, w) => ({
+      contributionDays: Array.from({ length: 7 }, (_, d) => ({ date: "2026-01-01", contributionCount: days.includes(w * 7 + d) ? 1 : 0 })),
+    })),
+  });
+  for (const days of [[40], [40, 41], [40, 200], [12, 99, 288, 330]]) {
+    const grid = buildGrid(year(days));
+    for (const routes of [[grid.path], splitRoutes(grid, 4)]) {
+      const n = routes[0].length;
+      const slow = slowDown(routes);
+      if (n === 1) {
+        assert.strictEqual(slow, routes, `${days}: a figure that never moves is drawn as it is`);
+        continue;
+      }
+      const hold = (slow[0].length - 1) / (n - 1);
+      assert.ok(slow[0].length >= 25 && Number.isInteger(hold), `${days}: ${n} steps slowed to ${slow[0].length}`);
+      slow.forEach((route, j) => route.forEach((at, i) => {
+        const was = routes[j][Math.floor(i / hold)];
+        assert.deepStrictEqual(at, { ...was, eating: i % hold === 0 && was.eating }, `${days}: step ${i} holds step ${Math.floor(i / hold)}`);
+      }));
+    }
+  }
+  // A loop of 25 steps or more is drawn as it is.
+  const long = [Array.from({ length: 25 }, (_, i) => ({ col: i, row: 0, direction: "right", eating: false }))];
+  assert.strictEqual(slowDown(long), long);
+  // The drawing and the count of steps go by the slowed loop.
+  const result = await generate({ contributions: year([40, 41]), theme: "pacman" });
+  const lists = [...result.svg.matchAll(/keyTimes="([^"]*)"/g)].map((match) => match[1].split(";").length);
+  assert.strictEqual(result.steps, Math.max(...lists), "the figures' keyTimes");
+  assert.ok(result.steps >= 25, `${result.steps} steps`);
+});
+
+test("a train on a route too short for it keeps its followers clear where they are spread", () => {
+  // Two neighbouring days make a route of a few steps, round which the followers are spread instead.
+  const year = (days) => ({
+    weeks: Array.from({ length: 53 }, (_, w) => ({
+      contributionDays: Array.from({ length: 7 }, (_, d) => ({ date: "2026-01-01", contributionCount: days.includes(w * 7 + d) ? 1 : 0 })),
+    })),
+  });
+  const offsets = pacman().followers.map((follower) => follower.offset);
+  for (const days of [[360, 367], [360, 361]]) {
+    const grid = buildGrid(year(days), { followers: offsets });
+    assert.strictEqual(trainOffsets(grid.path, offsets).filter((offset) => offset !== undefined).length, 3, JSON.stringify(days));
+  }
+});
+
+test("a route of over 10,000 steps, from a calendar of many years, gets keyTimes that tell every step apart", () => {
+  const calendar = { weeks: Array.from({ length: 1430 }, () => ({ contributionDays: Array.from({ length: 7 }, () => ({ date: "2026-01-01", contributionCount: 1 })) })) };
+  const svg = createSvg(buildGrid(calendar), pacman(), { formation: "single" });
+  const lists = [...svg.matchAll(/keyTimes="([^"]+)"/g)].map((m) => m[1].split(";"));
+  const times = lists.reduce((a, b) => (b.length > a.length ? b : a));
+  assert.ok(times.length > 10001, String(times.length));
+  assert.strictEqual(new Set(times).size, times.length, "two steps share a keyTime");
+  // The pellet the figure starts on fades from the first step, before the second.
+  const first = Math.min(...lists.filter((list) => list.length === 4).map((list) => Number(list[1])));
+  assert.ok(first < Number(times[1]), `${first} is not before ${times[1]}`);
+});
+
+test("followers at uneven offsets keep clear of each other, not only of the leader", () => {
+  // Two followers k steps apart meet where the route comes back to a cell k steps later. On these years a route
+  // planned around the leader's gaps alone left one of them out.
+  const year = (seed) => {
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    return { weeks: Array.from({ length: 53 }, () => ({ contributionDays: Array.from({ length: 7 }, () => ({ date: "2026-01-01", contributionCount: rnd() < 0.45 ? 0 : 1 })) })) };
+  };
+  for (const seed of [7, 8]) {
+    for (const offsets of [[16, 17], [10, 12], [5, 7, 12]]) {
+      const grid = buildGrid(year(seed), { followers: offsets });
+      assert.deepStrictEqual(trainOffsets(grid.path, offsets), offsets, `year ${seed}, offsets ${offsets}`);
+    }
+  }
+});
+
+test("a train never meets, even on a chart too short for it: a follower that would is left out", () => {
+  const year = (days) => ({
+    weeks: Array.from({ length: 53 }, (_, w) => ({
+      contributionDays: Array.from({ length: 7 }, (_, d) => ({ date: "2026-01-01", contributionCount: days.includes(w * 7 + d) ? 1 : 0 })),
+    })),
+  });
+  // A new account's two neighbouring days, two days a week apart, one day, the first days, a few far apart, one week.
+  const oneWeek = { weeks: [{ contributionDays: [3, 0, 2, 0, 1, 0, 0].map((count) => ({ date: "2026-01-01", contributionCount: count })) }] };
+  for (const calendar of [year([360, 361]), year([360, 367]), year([200]), year([0, 1, 2]), year([7, 100, 200, 300]), oneWeek, sparse()]) {
+    const svg = createSvg(trainGrid(pacman(), 0.025, calendar), pacman(), { formation: "train" });
+    const shown = [...svg.matchAll(/type="translate"\s+values="([^"]+)"/g)].map((m) => m[1].split(";").slice(0, -1));
+    assert.ok(shown.length >= 1 && shown.length <= 5, String(shown.length));
+    shown[0].forEach((_, i) => {
+      const next = (i + 1) % shown[0].length;
+      const here = shown.map((figure) => figure[i]);
+      assert.strictEqual(new Set(here).size, here.length, `two figures share a cell on step ${i}`);
+      for (let a = 0; a < shown.length; a++) {
+        for (let b = a + 1; b < shown.length; b++) {
+          assert.ok(shown[a][i] !== shown[b][next] || shown[b][i] !== shown[a][next], `figures ${a} and ${b} pass each other after step ${i}`);
+        }
+      }
+    });
+  }
+});
+
+test("each day is drawn in its weekday's row, a short first week at the bottom", () => {
+  const week = (counts) => ({ contributionDays: counts.map((count) => ({ date: "2026-01-01", contributionCount: count })) });
+  // A year from GitHub starts on the weekday a year ago, so its first week holds only that week's last days.
+  const year = buildGrid({ weeks: [week([5, 0, 0]), week([0, 0, 0, 0, 0, 0, 0])] });
+  assert.deepStrictEqual(year.cells[0].map((cell) => cell.contributionCount), [0, 0, 0, 0, 5, 0, 0]);
+  // A calendar of one week starts on its first day's weekday: this week, from Sunday to today, or days from a Wednesday.
+  const on = (date, counts) => ({ contributionDays: counts.map((count) => ({ date, contributionCount: count })) });
+  const thisWeek = buildGrid({ weeks: [on("2026-12-20", [5, 0, 0])] });
+  assert.deepStrictEqual(thisWeek.cells[0].map((cell) => cell.contributionCount), [5, 0, 0, 0, 0, 0, 0]);
+  const fromWednesday = buildGrid({ weeks: [on("2026-12-16", [5, 0, 0])] });
+  assert.deepStrictEqual(fromWednesday.cells[0].map((cell) => cell.contributionCount), [0, 0, 0, 5, 0, 0, 0]);
+  const whole = buildGrid({ weeks: [on("2026-12-16", [1, 2, 3, 4, 5, 6, 7])] });
+  assert.deepStrictEqual(whole.cells[0].map((cell) => cell.contributionCount), [1, 2, 3, 4, 5, 6, 7]);
+});
+
+test("split figures share out the grid: each walks, none meet, and everything is eaten once", () => {
+  for (const calendar of [fixture(), sparse(), busy()]) {
+    const grid = buildGrid(calendar, { bonusRate: 0.025 });
+    const routes = splitRoutes(grid, 4);
+    assert.strictEqual(routes.length, 4);
+    assert.ok(routes.every((route) => route.length === routes[0].length), "routes differ in length");
+    routes.forEach((route, j) => assertWalks(route, `figure ${j}`));
+    for (let i = 0; i < routes[0].length; i++) {
+      const cells = routes.map((route) => `${route[i].col},${route[i].row}`);
+      assert.strictEqual(new Set(cells).size, cells.length, `two figures share a cell on step ${i}: ${cells}`);
+    }
+    const eaten = routes.flatMap((route) => route.filter((s) => s.eating).map((s) => `${s.col},${s.row}`));
+    const collectibles = grid.cells.flat().filter((c) => c.cellType === "pellet" || c.cellType === "bonus");
+    assert.strictEqual(new Set(eaten).size, eaten.length, "a collectible is eaten twice");
+    assert.strictEqual(eaten.length, collectibles.length, "some collectibles are never eaten");
+    // The work is shared out: nobody is shut in a corner with little to eat, and four
+    // figures are done in well under half the time one takes.
+    const even = collectibles.length / 4;
+    routes.forEach((route, j) => assert.ok(route.filter((s) => s.eating).length >= even / 2, `figure ${j} eats too little`));
+    assert.ok(routes[0].length < grid.path.length / 2, `split takes ${routes[0].length} steps, single ${grid.path.length}`);
+    // The same calendar always drops them in the same places.
+    assert.deepStrictEqual(splitRoutes(grid, 4), routes);
+  }
+  // More figures than open cells, seven in a week: the ones that do not fit are left out.
+  const tiny = buildGrid({ weeks: [{ contributionDays: [{ date: "2026-01-01", contributionCount: 3 }] }] });
+  assert.strictEqual(splitRoutes(tiny, 10).length, 7);
+  assert.deepStrictEqual(splitRoutes(buildGrid({ weeks: [] }), 4), []);
+});
+
+test("the split formation draws every figure on its own route", () => {
+  const grid = buildGrid(fixture(), { bonusRate: 0.025 });
+  const svg = createSvg(grid, pacman(), { formation: "split" });
+  const routes = splitRoutes(grid, 5);
+  const translates = [...svg.matchAll(/type="translate"\s+values="([^"]+)"/g)].map((m) => m[1]);
+  // Followers are drawn first, the leader last.
+  const expected = [...routes.slice(1), routes[0]].map((route) => route.map((s) => `${20 + s.col * 16},${20 + s.row * 16}`).join(";"));
+  assert.deepStrictEqual(translates, expected);
+  assert.ok(svg.includes(`dur="${routes[0].length * 0.08}s"`));
+  assert.strictEqual(theme.chooseFormation(pacman(), "split"), "split");
 });
 
 // ─── Pac-Man: no regression ──────────────────────────────────────────────────
 
 test("Pac-Man renders the same geometry, timing and colors as before the theme layer", () => {
-  const grid = buildGrid(fixture(), { bonusRate: 0.025 });
+  const grid = trainGrid(pacman());
   const svg = createSvg(grid, pacman(), { colorScheme: "dark" });
 
   assert.match(svg, /<title>GitHub Contributions — Pac-Man<\/title>/);
   assert.match(svg, /viewBox="0 0 872 152" width="872" height="152"/);
   assert.match(svg, /<rect width="872" height="152" fill="#0d1117" rx="6"\/>/);
-  // 301 steps × 0.08s, kept as raw arithmetic so the timeline is bit-for-bit the same.
-  assert.ok(svg.includes(`dur="${301 * 0.08}s"`), "step duration changed");
+  // 373 steps × 0.08s, kept as raw arithmetic so the timeline is bit-for-bit the same.
+  assert.ok(svg.includes(`dur="${373 * 0.08}s"`), "step duration changed");
 
   // Pac-Man's chomp, rotating about the cell centre.
   assert.ok(svg.includes(`values="M7,7 L13,4 A6,6 0,1,0 13,10 Z;M7,7 L13,6.8 A6,6 0,1,0 13,7.2 Z;M7,7 L13,4 A6,6 0,1,0 13,10 Z"`));
-  assert.match(svg, /type="rotate"\s+values="0,7,7;/);
+  // Facing the way it came home, since the animation goes round.
+  assert.match(svg, /type="rotate"\s+values="90,7,7;/);
 
   // One dot per pellet, one cherry per bonus, one wall and floor per inactive cell.
   const count = (re) => (svg.match(re) || []).length;
   assert.strictEqual(count(/<circle cx="7" cy="7" r="3\.5" fill="#FFD700">/g), 203);
   assert.strictEqual(count(/fill="#cc1100"/g), 5 * 6);
-  assert.strictEqual(count(/fill="#0f1b3d"/g), 63);
-  assert.strictEqual(count(/<rect x="2" y="2" width="10" height="10" rx="2" fill="#161b22"\/>/g), 93);
+  // The train's route keeps off where the ghosts stand, so it walks more empty days than a lone Pac-Man would.
+  assert.strictEqual(count(/fill="#0f1b3d"/g), 65);
+  assert.strictEqual(count(/<rect x="2" y="2" width="10" height="10" rx="2" fill="#161b22"\/>/g), 91);
 
   // Four ghosts, in the original colors, trailing at 4/8/12/16 steps.
   for (const color of ["#FF0000", "#FFB8FF", "#FFD700", "#29ABE2"]) {
@@ -122,7 +360,7 @@ test("Pac-Man renders the same geometry, timing and colors as before the theme l
 });
 
 test("Pac-Man's ghosts trail at the original offsets", () => {
-  const grid = buildGrid(fixture(), { bonusRate: 0.025 });
+  const grid = trainGrid(pacman());
   const svg = createSvg(grid, pacman(), {});
   const start = `${20 + grid.path[0].col * 16},${20 + grid.path[0].row * 16}`;
 
@@ -134,13 +372,13 @@ test("Pac-Man's ghosts trail at the original offsets", () => {
   const ghosts = translates.slice(0, -1);
   ghosts.forEach((values, i) => {
     const offset = 4 * (i + 1);
-    assert.strictEqual(values[offset - 1], start, `ghost ${i} left the start cell too early`);
+    assert.strictEqual(values[offset], start, `ghost ${i} is not at the start cell ${offset} steps in`);
     assert.strictEqual(values[offset + 5], leader[5], `ghost ${i} is not ${offset} steps behind`);
   });
 });
 
 test("single formation drops the ghosts and nothing else", () => {
-  const grid = buildGrid(fixture(), { bonusRate: 0.025 });
+  const grid = trainGrid(pacman());
   const train = createSvg(grid, pacman(), { formation: "train" });
   const single = createSvg(grid, pacman(), { formation: "single" });
 
@@ -158,6 +396,9 @@ test("an empty calendar renders a bare background rather than throwing", () => {
   const svg = createSvg(grid, pacman(), {});
   assert.match(svg, /^<svg/);
   assert.ok(!svg.includes("animate"));
+  // A year with no contributions draws the same in every formation.
+  const quiet = buildGrid({ weeks: Array.from({ length: 53 }, () => ({ contributionDays: Array.from({ length: 7 }, () => ({ date: "2026-01-01", contributionCount: 0 })) })) });
+  for (const formation of ["single", "train", "split"]) assert.ok(!createSvg(quiet, pacman(), { formation }).includes("animate"), formation);
 });
 
 // ─── Themes ──────────────────────────────────────────────────────────────────
@@ -181,7 +422,7 @@ test("file-based artwork is emitted once as a symbol and referenced per cell", (
 });
 
 test("unused figures cost nothing: a single run omits the followers' artwork", () => {
-  const grid = buildGrid(fixture());
+  const grid = trainGrid(dogs(), 0);
   const single = createSvg(grid, dogs(), { formation: "single" });
   const train = unhashed(createSvg(grid, dogs(), { formation: "train" }));
 
@@ -228,6 +469,50 @@ test("a figure with distinct poses cross-fades between them on the step clock", 
   for (let i = 0; i < grid.path.length; i++) {
     assert.strictEqual(tracks[0][i] + tracks[1][i], 1, `step ${i} shows ${tracks[0][i] + tracks[1][i]} poses`);
   }
+});
+
+test("a figure can keep the drawing it shows when it turns up or down", () => {
+  const grid = buildGrid(fixture());
+  const coloured = (fill) => ({ inline: `<rect width="14" height="14" fill="${fill}"/>` });
+  const colours = { right: "#ff0000", left: "#0000ff", down: "#00ff00" };
+  const manifest = {
+    ...MINIMAL,
+    sprites: { ...MINIMAL.sprites, east: coloured(colours.right), west: coloured(colours.left), south: coloured(colours.down) },
+    // Up keeps what is shown, and needs no drawing of its own. Down has one.
+    figures: { leader: { sprites: { right: "east", left: "west", down: "south" }, keep: ["up"] } },
+  };
+  const svg = createSvg(grid, theme.loadTheme(writeTheme(manifest, { "art/hero.svg": HERO_SVG })), { formation: "single" });
+  // The colour each pose draws with, and the steps it shows on.
+  const shown = [...svg.matchAll(/attributeName="opacity" values="([^"]+)"[^>]*\/>\s*(?:<g>\s*)?<rect width="14" height="14" fill="(#[0-9a-f]{6})"/g)]
+    .map((m) => ({ values: m[1].split(";").map(Number), fill: m[2] }));
+  assert.deepStrictEqual(shown.map((pose) => pose.fill).sort(), Object.values(colours).sort());
+  // At first it faces the way it faced at the end, since the animation goes round.
+  let facing = "right";
+  for (const step of grid.path) if (step.direction !== "up") facing = step.direction;
+  let keptLeft = 0;
+  grid.path.forEach((step, i) => {
+    if (step.direction === "up" && facing === "left") keptLeft++;
+    if (step.direction !== "up") facing = step.direction;
+    assert.deepStrictEqual(shown.filter((pose) => pose.values[i] === 1).map((pose) => pose.fill), [colours[facing]], `step ${i}`);
+  });
+  assert.ok(keptLeft > 0, "the path never turns up while facing left, so nothing was tested");
+
+  // A figure that turns to face its way keeps its angle too: no quarter turns when up and down are kept.
+  const turning = { ...manifest, figures: { leader: { sprite: "east", rotate: true, keep: ["up", "down"] } } };
+  const angles = createSvg(grid, theme.loadTheme(writeTheme(turning, { "art/hero.svg": HERO_SVG })), { formation: "single" })
+    .match(/type="rotate"\s+values="([^"]+)"/)[1].split(";").map((value) => value.split(",")[0]);
+  assert.deepStrictEqual([...new Set(angles)].sort(), ["0", "180"]);
+
+  // Only up and down can be kept, each once, and right and left need drawings.
+  for (const keep of [["left"], "up", ["up", "up"], [7]]) {
+    const wrong = { ...manifest, figures: { leader: { sprites: { right: "east", left: "west" }, keep } } };
+    assert.throws(() => theme.loadTheme(writeTheme(wrong, { "art/hero.svg": HERO_SVG })), /figures\.leader\.keep must list "up", "down" or both: .* \(got /);
+  }
+  // A kept direction with a drawing of its own would never show that drawing.
+  const both = { ...manifest, figures: { leader: { sprites: { right: "east", left: "west", up: "south" }, keep: ["up"] } } };
+  assert.throws(() => theme.loadTheme(writeTheme(both, { "art/hero.svg": HERO_SVG })), /figures\.leader\.sprites\.up is never drawn, because "keep" lists "up"/);
+  const noLeft = { ...manifest, figures: { leader: { sprites: { right: "east" }, keep: ["up", "down"] } } };
+  assert.throws(() => theme.loadTheme(writeTheme(noLeft, { "art/hero.svg": HERO_SVG })), /has no sprite for direction "left"/);
 });
 
 test("rotating figures do not cross-fade, and non-rotating ones do not rotate", () => {
@@ -313,7 +598,7 @@ test("the shipped example theme is valid and renders", () => {
   assert.ok(example, "themes/example-shapes is missing");
 
   const loaded = theme.loadTheme(example.source);
-  const grid = buildGrid(fixture(), { bonusRate: loaded.collectibles.bonus?.rate ?? 0 });
+  const grid = trainGrid(loaded, loaded.collectibles.bonus?.rate ?? 0);
   const svg = createSvg(grid, loaded, {});
   assert.match(svg, /<title>GitHub Contributions — Example Shapes<\/title>/);
   assert.strictEqual((svg.match(/type="translate"/g) || []).length, 4, "leader plus three followers");
@@ -435,7 +720,7 @@ const countFill = (svg, color) => (svg.match(new RegExp(`fill="${color}"`, "g"))
 const renderMixed = (overrides, bonusRate = 0) => {
   const grid = buildGrid(fixture(), { bonusRate });
   const svg = createSvg(grid, theme.loadTheme(writeTheme({ ...MIXED, ...overrides })), {});
-  return { svg, counts: summarizeGrid(grid) };
+  return { svg, counts: summarizeGrid(placeWalls(grid, [grid.path])) };
 };
 
 test("a mix places counted sprites exactly and shares the rest by weight", () => {
@@ -500,13 +785,14 @@ const swappedPoses = (svg) =>
     .map((m) => m[1]);
 
 test("eating a bonus swaps every figure's sprite for the effect's duration", () => {
-  const grid = buildGrid(fixture(), { bonusRate: 0.05 });
-  const svg = createSvg(grid, theme.loadTheme(writeTheme({ ...MIXED, ...EFFECT })), {});
+  const loaded = theme.loadTheme(writeTheme({ ...MIXED, ...EFFECT }));
+  const grid = trainGrid(loaded, 0.05);
+  const svg = createSvg(grid, loaded, {});
 
   // Work out by hand which steps fall within 10 steps of a bonus being eaten.
   const expected = grid.path.map(() => 0);
   grid.path.forEach((step, i) => {
-    if (grid.cells[step.col][step.row].cellType !== "bonus") return;
+    if (!step.eating || grid.cells[step.col][step.row].cellType !== "bonus") return;
     for (let k = i; k < i + 10 && k < grid.path.length; k++) expected[k] = 1;
   });
   assert.ok(expected.includes(1) && expected.includes(0), "fixture should have boosted and normal steps");
@@ -526,7 +812,7 @@ test("a sprite can be named like something every JavaScript object has", () => {
     sprites: { ...MIXED.sprites, constructor: { inline: `<rect width="14" height="14" fill="#0a0b0c"/>` } },
     terrain: { wall: "constructor" },
   });
-  assert.strictEqual(countFill(svg, "#0a0b0c"), 63, "every wall should draw the sprite called constructor");
+  assert.strictEqual(countFill(svg, "#0a0b0c"), 91, "every wall should draw the sprite called constructor");
 
   assert.throws(() => renderMixed({ terrain: { wall: "toString" } }), /unknown sprite "toString"/);
 
@@ -539,7 +825,7 @@ test("a sprite can be named like something every JavaScript object has", () => {
 
 test("a count far beyond the grid is trimmed, not built", () => {
   const { svg } = renderMixed({ terrain: { wall: ["grass", { sprite: "wreck", count: 1e9 }] } });
-  assert.strictEqual(countFill(svg, WRECK), 63, "every wall is the counted sprite");
+  assert.strictEqual(countFill(svg, WRECK), 91, "every wall is the counted sprite");
 });
 
 // ─── Manifest validation ─────────────────────────────────────────────────────
@@ -1066,7 +1352,10 @@ test("a style sheet cannot reach outside the sprite that declared it", () => {
 });
 
 test("a small theme cannot ask for an enormous drawing", () => {
-  const render = (manifest, files = {}) => createSvg(buildGrid(fixture()), theme.loadTheme(writeTheme(manifest, { "art/hero.svg": HERO_SVG, ...files })), { formation: "train" });
+  const render = (manifest, files = {}) => {
+    const loaded = theme.loadTheme(writeTheme(manifest, { "art/hero.svg": HERO_SVG, ...files }));
+    return createSvg(trainGrid(loaded), loaded, { formation: "train" });
+  };
   const started = Date.now();
 
   // Series that the markup never asks for cost nothing, however many there are.
@@ -1082,10 +1371,13 @@ test("a small theme cannot ask for an enormous drawing", () => {
     () => render({ ...MINIMAL, sprites: { ...MINIMAL.sprites, greedy }, figures: { leader: { sprite: "greedy" } } }),
     /sprite "greedy" has 1200 \{\{placeholders\}\}: the most is 200/
   );
-  // Within that limit, a train of them still comes to more than a drawing may be. Each figure is counted as it is made.
-  const busy = { inline: `<g>${`<animate attributeName="x" values="{{keyTimes}}"/>`.repeat(200)}</g>` };
-  const long = { ...train, leader: { sprite: "busy" }, followers: Array.from({ length: 100 }, () => ({ sprite: "busy" })) };
-  assert.throws(() => render({ ...MINIMAL, sprites: { ...MINIMAL.sprites, busy }, figures: long }), /makes a drawing of more than 32 MB/);
+  // Within that limit, a train of them still comes to more than a drawing may be, though a train keeps only the
+  // followers that never meet. Each figure is counted as it is made.
+  const busy = (k) => ({ inline: `<g>${`<animate attributeName="x" values="{{keyTimes}}"/>`.repeat(200)}<rect data-k="${k}"/></g>` });
+  const four = { sprites: { right: "b1", left: "b2", up: "b3", down: "b4" } };
+  const long = { ...train, leader: four, followers: Array.from({ length: 100 }, () => four) };
+  const busySprites = { b1: busy(1), b2: busy(2), b3: busy(3), b4: busy(4) };
+  assert.throws(() => render({ ...MINIMAL, sprites: { ...MINIMAL.sprites, ...busySprites }, figures: long }), /makes a drawing of more than 32 MB/);
   // The leader alone is counted too: four poses, each with 200 lists of long steps.
   const long200 = "1".repeat(200);
   const walk = (k) => ({ inline: `<g>${`<animate attributeName="x" values="{{s}}"/>`.repeat(200)}<rect data-k="${k}"/></g>`, series: { s: { right: long200, left: long200, up: long200, down: long200 } } });
@@ -1397,7 +1689,7 @@ test("artwork ids are namespaced so two sprites cannot collide", () => {
     { "art/hero.svg": withIds("#111111"), "art/rival.svg": withIds("#222222") }
   );
 
-  const svg = unhashed(createSvg(buildGrid(fixture()), theme.loadTheme(dir), { formation: "train" }));
+  const svg = unhashed(createSvg(trainGrid(theme.loadTheme(dir)), theme.loadTheme(dir), { formation: "train" }));
   assert.match(svg, /id="test-theme-sprite-hero-paint"/);
   assert.match(svg, /id="test-theme-sprite-rival-paint"/);
   assert.match(svg, /fill="url\(#test-theme-sprite-hero-paint\)"/);

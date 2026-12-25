@@ -17,8 +17,9 @@ export const DIRECTIONS: readonly Direction[] = ["right", "left", "up", "down"];
  * How many figures move along the path.
  * - `single` — the leader alone (one dog, one Pac-Man).
  * - `train`  — the leader plus followers trailing at fixed offsets.
+ * - `split`  — the leader and followers dropped on the grid, each eating its own share.
  */
-export type Formation = "single" | "train";
+export type Formation = "single" | "train" | "split";
 
 export type ColorScheme = "dark" | "light";
 
@@ -82,6 +83,13 @@ export interface FigureSpec {
    */
   sprites?: Partial<Record<Direction, string>>;
   /**
+   * Directions in which the figure keeps the drawing it already shows: `["up", "down"]`
+   * keeps a dog walking left facing left when it turns up. When the animation starts, a
+   * figure faces the way it faced at the end. Only `"up"` and `"down"`, and a kept
+   * direction needs no sprite of its own.
+   */
+  keep?: Direction[];
+  /**
    * Rotate the artwork to face the direction of travel (right 0°, down 90°,
    * left 180°, up 270°). Right for radially symmetric figures like Pac-Man;
    * wrong for anything with a clear "up", which should supply per-direction
@@ -128,7 +136,7 @@ export interface SpriteVariant {
  */
 export type SpriteMix = string | (string | SpriteVariant)[];
 
-/** What the leader eats. */
+/** What is eaten: by the leader, or in split by every figure. */
 export interface CollectiblesSpec {
   /** The common collectible on every active day (dot, biscuit). */
   pellet: SpriteMix;
@@ -140,7 +148,7 @@ export interface CollectiblesSpec {
     sprite: SpriteMix;
     /** Fraction of active days promoted to a bonus, 0–1. */
     rate: number;
-    /** What changes for a while after the leader eats one. */
+    /** What changes for a while after one is eaten, by any figure that eats. */
     effect?: BonusEffect;
   };
 }
@@ -149,6 +157,7 @@ export interface CollectiblesSpec {
  * What eating the bonus does: for `duration` path steps afterwards, every moving
  * figure drawn with a sprite named on the left of `swap` is drawn with the one on
  * the right instead. Pac-Man's ghosts turning blue is `{ "ghost": "ghost_scared" }`.
+ * The effect ends when the loop starts again.
  */
 export interface BonusEffect {
   duration: number;
@@ -157,9 +166,9 @@ export interface BonusEffect {
 
 /** Sprites for the non-collectible cells. */
 export interface TerrainSpec {
-  /** Inactive cell with no active neighbours — a maze wall. Omit to draw nothing. */
+  /** Empty day that no figure walks — a maze wall. Omit to draw nothing. */
   wall?: SpriteMix;
-  /** Inactive cell the leader walks through — a corridor. Omit to draw nothing. */
+  /** Any other empty day. Omit to draw nothing. */
   floor?: SpriteMix;
 }
 
@@ -183,7 +192,7 @@ export interface ThemeManifest {
   collectibles: CollectiblesSpec;
   figures: {
     leader: FigureSpec;
-    /** Drawn only in `train` formation. */
+    /** Drawn in `train` and `split`; `single` draws the leader alone. */
     followers?: FigureSpec[];
     /** Default step gap between consecutive figures in a train. */
     followerSpacing?: number;
@@ -222,8 +231,10 @@ export interface ResolvedSprite {
 /** A figure with its poses resolved to concrete sprites. */
 export interface ResolvedFigure {
   id: string;
-  /** Sprite name per direction — always all four. */
+  /** Sprite name per direction — always all four. A kept direction has the right one, and is never drawn. */
   sprites: Record<Direction, string>;
+  /** Directions in which the figure keeps the drawing it already shows. */
+  keep: Direction[];
   rotate: boolean;
   /** Steps behind the leader. 0 for the leader itself. */
   offset: number;

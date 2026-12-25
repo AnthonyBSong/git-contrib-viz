@@ -8,7 +8,7 @@
  */
 
 import { fetchContributions, type ContributionGrid } from "@git-contrib-viz/github-contributions";
-import { buildGrid, type TraversalGrid } from "@git-contrib-viz/grid";
+import { buildGrid, slowDown, splitRoutes, type TraversalGrid } from "@git-contrib-viz/grid";
 import { createSvg } from "@git-contrib-viz/svg-creator";
 import {
   chooseFormation,
@@ -47,6 +47,8 @@ export interface GenerateResult {
   theme: Theme;
   grid: TraversalGrid;
   formation: Formation;
+  /** How many steps the animation has. */
+  steps: number;
   contributions: ContributionGrid;
   /** Non-fatal problems found while loading theme artwork. */
   warnings: string[];
@@ -66,11 +68,18 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
   // The theme decides whether a rare collectible exists at all: no bonus in the
   // manifest means no bonus cells in the grid, which is how the dogs end up
   // eating biscuits and nothing else.
-  const grid = buildGrid(contributions, { bonusRate: theme.collectibles.bonus?.rate ?? 0 });
+  // In a train the route is planned around the followers trailing the leader, so that none of them meet.
+  const grid = buildGrid(contributions, {
+    bonusRate: theme.collectibles.bonus?.rate ?? 0,
+    followers: formation === "train" ? theme.followers.map((follower) => follower.offset) : [],
+  });
 
-  const svg = createSvg(grid, theme, { formation, colorScheme: options.colorScheme });
+  // Split routes are planned here once, for the drawing and for its count of steps.
+  const split = formation === "split" ? splitRoutes(grid, 1 + theme.followers.length) : undefined;
+  const svg = createSvg(grid, theme, { formation, colorScheme: options.colorScheme, splitRoutes: split });
+  const steps = slowDown([split ? split[0] ?? [] : grid.path])[0].length;
 
-  return { svg, theme, grid, formation, contributions, warnings: dedupe(report.warnings) };
+  return { svg, theme, grid, formation, steps, contributions, warnings: dedupe(report.warnings) };
 }
 
 async function fetchCalendar(options: GenerateOptions): Promise<ContributionGrid> {

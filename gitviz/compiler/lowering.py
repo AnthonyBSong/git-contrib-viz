@@ -8,7 +8,7 @@ does not use.
 The manifest format is documented in docs/themes.md.
 """
 
-from gitviz_dsl.nodes import PACMAN
+from gitviz_dsl.nodes import PACMAN, Current
 
 
 def lower(theme, base, folder_name):
@@ -124,19 +124,24 @@ def lower_figures(figures):
 
 def lower_figure(figure):
     lowered = {}
-    if figure.right is None and figure.left is None and figure.up is None and figure.down is None:
+    # Going a way that is Current, the figure keeps the drawing it shows, so that way needs none of its own.
+    keep = [way for way in ("up", "down") if getattr(figure, way) is Current]
+    up = None if figure.up is Current else figure.up
+    down = None if figure.down is Current else figure.down
+    if figure.right is None and figure.left is None and up is None and down is None:
         lowered["sprite"] = figure.sprite
     else:
         # A direction that is not given is drawn with sprite. With no sprite,
         # going up is drawn like going right, and down like left.
         right = figure.right or figure.sprite
         left = figure.left or figure.sprite
-        lowered["sprites"] = {
-            "right": right,
-            "left": left,
-            "up": figure.up or figure.sprite or right,
-            "down": figure.down or figure.sprite or left,
-        }
+        lowered["sprites"] = {"right": right, "left": left}
+        if "up" not in keep:
+            lowered["sprites"]["up"] = up or figure.sprite or right
+        if "down" not in keep:
+            lowered["sprites"]["down"] = down or figure.sprite or left
+    if keep:
+        lowered["keep"] = keep
     if figure.rotate:
         lowered["rotate"] = True
     if figure.vars:

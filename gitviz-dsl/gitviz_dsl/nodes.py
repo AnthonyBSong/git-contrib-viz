@@ -41,6 +41,17 @@ PACMAN = _KeepPacman()
 """Keep what Pac-Man has. The default for most Theme settings."""
 
 
+class _Current:
+    """What a Figure's up= or down= is set to, to keep the drawing the figure already shows."""
+
+    def __repr__(self):
+        return "Current"
+
+
+Current = _Current()
+"""Going this way, keep the drawing the figure already shows: Figure(..., up=Current)."""
+
+
 # ============================================================================
 # Artwork
 # ============================================================================
@@ -92,7 +103,7 @@ class Bonus(Node):
 
 
 class Effect(Node):
-    """What changes for a while after the leader eats a bonus."""
+    """What changes for a while after a bonus is eaten: by the leader, or in split by any figure."""
 
     def __init__(self, steps, swap):
         self.steps = steps  # how many path steps it lasts; a step is Layout's step_duration
@@ -109,6 +120,10 @@ class Figure(Node):
     Give one sprite for every direction, or a sprite per direction. A direction
     that is not given is drawn with sprite. With no sprite, up is drawn as right
     and down as left.
+
+    up=Current or down=Current keeps whatever drawing the figure shows when it
+    turns that way: a zombie walking left that turns up stays facing left. When the
+    animation starts, a figure faces the way it faced at the end.
     """
 
     def __init__(self, sprite=None, right=None, left=None, up=None, down=None,
@@ -167,6 +182,6 @@ class Theme(Node):
         self.leader = leader  # a Figure
         self.followers = followers  # list of Figure
         self.follower_spacing = follower_spacing  # steps between figures in a train
-        self.formation = formation  # "single" or "train"
+        self.formation = formation  # "single", "train" or "split"
         self.background = background  # a Background
         self.layout = layout  # a Layout

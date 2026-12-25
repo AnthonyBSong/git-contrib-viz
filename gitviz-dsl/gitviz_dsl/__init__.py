@@ -3,6 +3,7 @@
 from .nodes import (
     Background,
     Bonus,
+    Current,
     Effect,
     Figure,
     Layout,
@@ -15,6 +16,7 @@ from .nodes import (
 __all__ = [
     "Background",
     "Bonus",
+    "Current",
     "Effect",
     "Figure",
     "Layout",

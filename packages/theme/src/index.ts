@@ -1,8 +1,8 @@
 /**
  * Themes — the skin layer.
  *
- * A theme describes what the animation looks like: the artwork, what the leader
- * eats, and who follows it. The grid and the renderer know nothing about Pac-Man
+ * A theme describes what the animation looks like: the artwork, what is eaten,
+ * and who walks the path. The grid and the renderer know nothing about Pac-Man
  * or dogs; they ask a theme for markup. Adding a skin means adding a manifest, not
  * touching either.
  */

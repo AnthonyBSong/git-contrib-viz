@@ -11,7 +11,7 @@ gitviz-dsl/
 │  └─ __init__.py    - exports them
 ├─ examples/
 │  ├─ pacman/        - the default theme, every drawing written out
-│  ├─ dogs/          - a shiba leads the pack through boxes, collecting bones
+│  ├─ dogs/          - four dogs share out a grassy yard, each collecting its own bones
 │  ├─ blue-dots/     - Pac-Man with one thing changed
 │  └─ zombie-town/   - new artwork in almost every slot, on placeholder tiles
 └─ README.md
@@ -92,9 +92,9 @@ digits, `-` and `_`, starting and ending with a letter or digit. Pac-Man's own s
 those names. `ghost` only works on a figure that gives it a colour:
 `Figure("ghost", vars={"color": "#FF0000"})`.
 
-Which day gets what: a day with contributions holds a pellet or a bonus. An
-empty day the leader's route passes through is floor, and the other empty days
-are walls. A pellet or bonus has no floor tile under it; the page background
+Which day gets what: a day with contributions holds a pellet or a bonus. The
+routes are planned first; an empty day that no figure walks is a wall (large
+blocks of wall get a little floor), and the other empty days are floor. A pellet or bonus has no floor tile under it; the page background
 shows there.
 
 ## The classes
@@ -107,7 +107,7 @@ shows there.
 | `name` | The title, on one line. Defaults to the folder's name. |
 | `description`, `author`, `homepage` | Text about the theme. |
 | `follower_spacing` | Steps between one figure and the next. Pac-Man uses 4. |
-| `formation` | What is drawn when nobody passes `--formation`: `"train"` for the leader and followers, `"single"` for the leader alone. |
+| `formation` | What is drawn when nobody passes `--formation`: `"train"` for the leader and followers, `"single"` for the leader alone, `"split"` for all of them dropped on the chart, each eating its own share. |
 | `background` | `Background(dark="#0d1117", light="#ffffff")`, for GitHub's two modes. A colour is `#rgb`, `#rrggbb` or a word like `black`. |
 | `layout` | `Layout(cell_size=14, cell_gap=2, padding=20, step_duration=0.08)`. Sizes are in SVG units; `step_duration` is seconds per step. |
 
@@ -150,7 +150,7 @@ bonus=Bonus("medkit", effect=Effect(steps=25, swap={
 `swap` goes by sprite name, so a figure with a sprite per direction needs a
 line per direction. A step lasts `step_duration` seconds, so 25 steps is two
 seconds. Eating another bonus while the effect is running starts the count
-again.
+again. The effect ends when the loop starts again.
 
 **`Figure(...)`** is the leader or a follower. Give it one sprite for every
 direction, `Figure("pacman")`, or one per direction,
@@ -161,6 +161,16 @@ view going up and down. With no first sprite, going up is drawn as `right` and
 going down as `left`. `rotate=True` spins the drawing to face where it is going, which
 suits something round like Pac-Man and turns anything with a clear top on its
 side.
+
+Every direction can have a drawing of its own, `up="zombie-up"`, and a left
+profile does not have to be a mirror: `Sprite("survivor-left",
+file="sprites/survivor-left.svg")` is drawn as it is. Or a figure can keep
+whatever it shows when it turns up or down: with
+`Figure(right="zombie-right", left="zombie-left", up=Current, down=Current)` a
+zombie walking left that turns up keeps facing left. When the animation starts,
+and each time it starts again, a figure faces the way it faced at the end; one
+that never goes a way it does not keep shows its right drawing. `Current` is only for `up=` and
+`down=`; import it with the classes, `from gitviz_dsl import Current, Figure`.
 
 `Sprite` also takes `series`, and `Figure` takes `vars`. Both fill
 `{{placeholders}}` in typed-in `svg` markup, not in a file. A value may hold
@@ -177,7 +187,7 @@ compile a script someone else wrote. A script may hold:
 - `from gitviz_dsl import ...` (optional)
 - one `theme = Theme(...)`
 - inside it: the classes above, text in quotes, numbers, `True`, `False`,
-  `None`, `[lists]` and `{"text": value}` tables
+  `None`, `Current`, `[lists]` and `{"text": value}` tables
 - comments and docstrings
 
 Anything else (a variable, a loop, a function call, another import) is an

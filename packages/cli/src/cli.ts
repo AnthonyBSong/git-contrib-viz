@@ -20,7 +20,7 @@ const FLAGS: FlagSpec[] = [
   { name: "token", short: "t", value: "<token>", help: "GitHub API token (env: GH_TOKEN)" },
   { name: "out", short: "o", value: "<path>", help: "Where to write the SVG (default: dist/pacman.svg)" },
   { name: "theme", value: "<id|dir>", help: `Skin to use, or a directory containing theme.json (default: ${DEFAULT_THEME})` },
-  { name: "formation", short: "f", value: "<mode>", help: "single (one figure) or train (figures following) — default: the theme's own" },
+  { name: "formation", short: "f", value: "<mode>", help: "single (one figure), train (figures following) or split (each eats its own share) — default: the theme's own" },
   { name: "color-scheme", short: "c", value: "<mode>", help: "Background: dark or light (default: dark)" },
   { name: "theme-path", value: "<dir>", repeatable: true, help: "Extra directory to search for installed themes (repeatable)" },
   { name: "contributions", value: "<file>", help: "Read the calendar from a JSON file instead of the API" },
@@ -43,6 +43,8 @@ Formations:
   single   One figure walks the path eating everything on it.
   train    The figure is followed by the theme's other figures, each trailing a
            few steps behind — Pac-Man's ghosts, or the rest of the pack.
+  split    The figure and the theme's other figures are dropped on the chart,
+           and each eats the contributions nearest to it. They never meet.
 
 Themes:
   Built-in skins are named (see --list-themes). Your own is a directory holding a
@@ -75,7 +77,7 @@ async function main(argv: string[]): Promise<number> {
     token: stringFlag(flags.token) ?? process.env.GH_TOKEN,
     theme: stringFlag(flags.theme) ?? process.env.THEME,
     themePaths: listFlag(flags["theme-path"]),
-    formation: enumFlag(flags.formation, ["single", "train"] as const, "formation") ?? null,
+    formation: enumFlag(flags.formation, ["single", "train", "split"] as const, "formation") ?? null,
     colorScheme: enumFlag(flags["color-scheme"], ["dark", "light"] as const, "color-scheme"),
     contributions: contributionsFile ? readCalendar(contributionsFile) : undefined,
   });
@@ -88,7 +90,7 @@ async function main(argv: string[]): Promise<number> {
   const counts = summarizeGrid(result.grid);
   log(
     `${result.theme.name} (${result.theme.id}) · ${result.formation} · ` +
-      `${result.grid.cols}×${result.grid.rows} grid · ${result.grid.path.length} steps · ` +
+      `${result.grid.cols}×${result.grid.rows} grid · ${result.steps} steps · ` +
       `${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`
   );
   log(`wrote ${outPath} (${Math.round(Buffer.byteLength(result.svg) / 1024)} KB)`);

@@ -34,7 +34,7 @@ NODE_CLASSES = {
     if isinstance(cls, type) and issubclass(cls, Node) and cls is not Node
 }
 
-ALLOWED = "only " + ", ".join(sorted(NODE_CLASSES)) + ", text, numbers, True, False, None, [lists] and {tables} can be used here"
+ALLOWED = "only " + ", ".join(sorted(NODE_CLASSES)) + ", text, numbers, True, False, None, Current, [lists] and {tables} can be used here"
 
 # No setting needs a number anywhere near this size, and Python and JavaScript
 # stop agreeing on what larger ones mean.
@@ -59,6 +59,8 @@ def parse(source):
     theme = None
     for statement in tree.body:
         if isinstance(statement, ast.ImportFrom) and statement.module == "gitviz_dsl":
+            if any(alias.asname for alias in statement.names):
+                raise _error(statement, 'import the names as they are, without "as"')
             continue
         if _is_docstring(statement):
             continue
@@ -138,6 +140,13 @@ def _build(expr):
         return table
     if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id in NODE_CLASSES:
         return _build_node(expr)
+    if isinstance(expr, ast.Name) and expr.id == "Current":
+        return nodes.Current
+    base = expr.func if isinstance(expr, ast.Call) else expr.value if isinstance(expr, ast.Attribute) else None
+    if isinstance(base, ast.Name) and base.id == "Current":
+        raise _error(expr, "write Current on its own, as in Figure(up=Current)")
+    if isinstance(expr, ast.Name) and expr.id.lower() == "current":
+        raise _error(expr, "did you mean Current, with a capital C?")
     raise _error(expr, ALLOWED)
 
 
@@ -214,6 +223,13 @@ def dump(value, indent=0):
 
 
 def _text(value):
+    if value is nodes.Current:
+        return "Current"  # not in quotes: it is not the text "Current"
+    # Tables and lists are written out here, so that Current inside one is not quoted either.
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{json.dumps(key, default=repr)}: {_text(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_text(item) for item in value) + "]"
     text = json.dumps(value, default=repr)  # a node inside a table prints as Sprite(...)
     if isinstance(value, str) and len(text) > 70:
         return f"{text[:60]}... ({len(value)} characters)"

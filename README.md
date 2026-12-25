@@ -14,19 +14,26 @@ just one **theme**. Pick another, or bring your own artwork.
 
 The same year of contributions in two themes, each a short theme script:
 [Pac-Man](gitviz-dsl/examples/pacman/theme.py) on the left, and on the right
-[a shiba leading the pack](gitviz-dsl/examples/dogs/theme.py) to collect bones
-among light-brown boxes.
+[four dogs](gitviz-dsl/examples/dogs/theme.py) who share out a grassy yard, each
+collecting the bones on its own patch. Those dogs are the example script, not the
+built-in `dogs` theme: draw them with `--theme gitviz-dsl/examples/dogs`, or copy
+that folder to `themes/dogs` in your profile repository and set the Action's
+`theme: dogs` (a folder anywhere else needs its path, like `theme: ./dogs`).
 
 ## How it works
 
 1. A GitHub Action fetches your contribution calendar via the GraphQL API.
-2. Active days become collectibles on a 52×7 grid; inactive days become corridors
-   or maze walls. A theme decides what a collectible looks like, and whether a rare
-   bonus one exists at all.
-3. A DFS traversal computes a path through all active cells, maximizing the number
-   of maze walls that can be placed.
-4. An animated SVG is generated: the theme's leader moves along the path eating
-   everything on it, alone or with followers trailing behind.
+2. Active days become collectibles on a 53×7 grid. A theme decides what a
+   collectible looks like, and whether a rare bonus one exists at all.
+3. The route comes first, planned on open ground one cell at a time: from where
+   it stands, the figure goes to the nearest contribution it has not eaten yet,
+   until all are eaten, and then walks home. In a train it also keeps off the
+   cells where its followers will stand, where it has another way. Then the
+   inactive days no figure walks become maze walls. Nothing ever jumps, walks
+   through a wall, or runs into another figure.
+4. An animated SVG is generated: the theme's leader moves along the route eating
+   everything on it, alone or with followers trailing behind. Or every figure is
+   dropped on the chart and eats its own share.
 5. The SVG is pushed to the `output` branch and served via raw.githubusercontent.com.
 
 ## Themes and formations
@@ -42,11 +49,13 @@ Two knobs, both available to the Action and the CLI:
 | `formation` | |
 | --- | --- |
 | `single` | One figure walks the path eating everything on it. |
-| `train` | The figure is followed by the theme's others, each trailing a few steps behind — Pac-Man's ghosts, or the rest of the pack. |
+| `train` | The figure is followed by the theme's others, each trailing a few steps behind — Pac-Man's ghosts, or the rest of the pack. They never meet: where the route leaves no way round them, the ones that would are left out. That happens mostly on a small chart or a year with few contributions, or with followers close together. |
+| `split` | The figure and the theme's others are dropped on the chart at random, and each eats the contributions nearest to it. Each has its own part of the chart, so they never meet. One that is done stands still until the loop starts again. The same calendar always drops them in the same places. |
 
 Leave `formation` empty and each theme picks its own default: Pac-Man brings the
-ghosts, the dogs send one dog. Existing workflows that set neither produce exactly
-what they produced before.
+ghosts, the built-in dogs send one dog, and the dogs example sends all four,
+each to its own patch. In every formation a loop shorter than 25 steps (two
+seconds) is slowed down, so that a quiet year does not flicker.
 
 ## Usage Guide
 
@@ -83,8 +92,8 @@ jobs:
           github_user_name: ${{ github.repository_owner }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           svg_out_path: dist/pacman.svg
-          # theme: dogs         # pacman (default) or dogs
-          # formation: single   # single or train
+          # theme: dogs         # pacman (default), dogs, or a folder in ./themes
+          # formation: single   # single, train or split
 
       - name: Push SVG to output branch
         run: |
@@ -115,8 +124,8 @@ Run **Actions → Generate contribution animation → Run workflow** once to gen
 | `github_token` | `github.token` | Token for the GraphQL API |
 | `svg_out_path` | `dist/pacman.svg` | Where to write the SVG |
 | `color_scheme` | `dark` | `dark` or `light` background |
-| `theme` | `pacman` | Built-in id, or a path to a directory containing `theme.json` |
-| `formation` | *(theme's own)* | `single` or `train` |
+| `theme` | `pacman` | Built-in id, the id of a folder in `./themes`, or a path to a directory containing `theme.json` |
+| `formation` | *(theme's own)* | `single`, `train` or `split` |
 
 Outputs: `svg_path`, `theme`, `formation`.
 
@@ -137,7 +146,7 @@ git-viz --user YOUR_NAME --token "$GH_TOKEN" --theme dogs
   -t, --token <token>       GitHub API token (env: GH_TOKEN)
   -o, --out <path>          Where to write the SVG (default: dist/pacman.svg)
       --theme <id|dir>      Skin to use, or a directory containing theme.json
-  -f, --formation <mode>    single (one figure) or train (figures following)
+  -f, --formation <mode>    single (one figure), train (figures following) or split (each eats its own share)
   -c, --color-scheme <mode> dark or light
       --theme-path <dir>    Extra directory to search for installed themes
       --contributions <file> Read the calendar from a JSON file instead of the API
@@ -186,7 +195,7 @@ A theme is a directory with a `theme.json` manifest and some SVG files — no co
 [docs/themes.md](docs/themes.md) is the full format; `themes/example-shapes/` is a
 complete theme built from inline markup that you can copy as a starting point.
 
-The short version: name your artwork in `sprites`, say what the leader eats in
+The short version: name your artwork in `sprites`, say what is eaten in
 `collectibles`, and describe who walks the path in `figures`.
 
 ```jsonc
@@ -277,7 +286,7 @@ gitviz/                             — The compiler behind gitvizc, and Pac-Man
 packages/
   github-contributions/             — GraphQL API client
   theme/                            — Manifest format, sprite resolution, registry
-  grid/                             — Grid builder + DFS path algorithm
+  grid/                             — Grid builder + the routes through it
   svg-creator/                      — Positions and animates a theme's sprites
   generator/                        — Pipeline shared by the CLI and the Action
   cli/                              — Command-line front-end

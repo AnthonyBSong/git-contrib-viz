@@ -6,7 +6,7 @@ your own drawing and keep its name, then build theme.json:
     ./gitvizc gitviz-dsl/examples/zombie-town/theme.py
 """
 
-from gitviz_dsl import Bonus, Effect, Figure, Pick, Sprite, Theme
+from gitviz_dsl import Bonus, Current, Effect, Figure, Pick, Sprite, Theme
 
 theme = Theme(
     name="Zombie Town",
@@ -22,6 +22,8 @@ theme = Theme(
         Sprite("wrecked-car", file="sprites/wrecked-car.svg"),
 
         # Each figure is drawn facing right; the left-facing one is its mirror.
+        # A left profile drawn on its own is a file like any other:
+        #     Sprite("survivor-left", file="sprites/survivor-left.svg"),
         Sprite("survivor-right", file="sprites/survivor.svg"),
         Sprite("survivor-left", mirror="survivor-right"),
         Sprite("zombie-right", file="sprites/zombie.svg"),
@@ -50,10 +52,12 @@ theme = Theme(
         },
     )),
 
-    leader=Figure(right="survivor-right", left="survivor-left"),
+    # Walking up or down, everyone keeps facing the way they already face.
+    # A drawing for each of those ways works too: up="zombie-up".
+    leader=Figure(right="survivor-right", left="survivor-left", up=Current, down=Current),
     followers=[
-        Figure(right="zombie-right", left="zombie-left"),
-        Figure(right="zombie-right", left="zombie-left"),
-        Figure(right="zombie-right", left="zombie-left"),
+        Figure(right="zombie-right", left="zombie-left", up=Current, down=Current),
+        Figure(right="zombie-right", left="zombie-left", up=Current, down=Current),
+        Figure(right="zombie-right", left="zombie-left", up=Current, down=Current),
     ],
 )
