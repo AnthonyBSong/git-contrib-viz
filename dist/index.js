@@ -25723,7 +25723,7 @@ async function main() {
     core.info(`Theme: ${result.theme.name} (${result.theme.id}), formation: ${result.formation}`);
     const counts = (0, generator_1.summarizeGrid)(result.grid);
     core.info(`  Grid: ${result.grid.cols} cols × ${result.grid.rows} rows, ` +
-        `${result.steps} path steps, ${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`);
+        `${result.steps} steps, ${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`);
     for (const warning of result.warnings)
         core.warning(warning);
     const dir = path_1.default.dirname(outputPath);
@@ -26026,7 +26026,7 @@ function placeWalls(grid, routes) {
 }
 /** How many ways of dropping the figures are tried. The best is kept. */
 const SPLIT_TRIES = 20;
-/** The fewest steps a loop has, about two seconds, so that a quiet year does not flicker. */
+/** The fewest steps a loop that moves has, two seconds at the usual 0.08 s a step, so that a quiet year does not flicker. */
 exports.SHORTEST_LOOP = 25;
 /**
  * The routes slowed down to at least SHORTEST_LOOP steps, when they are shorter: each step is held for as many steps
@@ -26063,8 +26063,9 @@ function splitRoutes(grid, count) {
     if (food.length === 0)
         return []; // nothing to eat: no figure is drawn, as when one walks alone
     // The starts are spread out: one in each run of the cells, taken left to right. From the contributions first. When
-    // that leaves a figure standing on the only one it has, never moving, from beside them too, then from any open cell.
-    // Beside them, when there are fewer such cells than figures, a figure starts on each, and the others anywhere else.
+    // that leaves a figure standing on the only one it has, never moving, from beside them too, then from any open cell,
+    // then from the open cells with no contribution on them. When a pass has fewer cells than there are figures, a
+    // figure starts on each, and the others anywhere else.
     const spread = (from, m, random) => Array.from({ length: m }, (_, j) => {
         const first = Math.floor((j * from.length) / m);
         const last = Math.floor(((j + 1) * from.length) / m);
@@ -26074,11 +26075,12 @@ function splitRoutes(grid, count) {
         const next = cells[c + dc]?.[r + dr];
         return next !== undefined && isFood(next);
     }));
+    const empty = open.filter(([c, r]) => !isFood(cells[c][r]));
     const k = Math.min(count, open.length);
     let best = [];
     const longest = (routes) => Math.max(...routes.map((route) => route.length));
     const still = (routes) => routes.filter((route) => route.length === 1).length;
-    for (const pool of [food.length < k ? [] : food, beside, open]) {
+    for (const pool of [food.length < k ? [] : food, beside, open, empty]) {
         if (pool.length === 0 || (best.length > 0 && still(best) === 0))
             continue;
         const rest = open.filter((cell) => !pool.includes(cell));
@@ -26339,7 +26341,7 @@ function walk(cells, cols, rows, startC, startR, mine, trail = 0, offsets = []) 
  * sprite, positions it, and animates it along the path. That split is what lets a
  * new skin be a manifest rather than a code change.
  *
- * Animation is SMIL with `calcMode="discrete"`, one keyframe per path step, so a
+ * Animation is SMIL with `calcMode="discrete"`, one keyframe per step, so a
  * figure snaps cell to cell the way an arcade sprite does. Every figure shares one
  * `keyTimes` list and one duration, which is what keeps a train in lockstep.
  */
