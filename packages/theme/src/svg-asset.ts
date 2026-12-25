@@ -945,7 +945,7 @@ function scopedRule(head: string, body: string, scope: string, cleaning: Cleanin
     return "";
   }
   if (atRule) {
-    warn(`at-rule left unscoped: ${truncate(own)}`);
+    warn(`the animation in ${truncate(own)} is named for the whole page the chart is shown on: give it a name no page would use, such as one that starts with your theme's id`);
     return `${own} {${body}}`;
   }
 
@@ -990,7 +990,6 @@ function ruleProblem(head: string, body: string, atRule: string | undefined): st
   return undefined;
 }
 
-/** Shortened for a message, and without characters that would move a terminal's cursor. */
 /** Text from a theme, shortened and on one line, for a message. A name from theme.json can be as long as the file. */
 export function truncate(value: string, most = 60): string {
   const plain = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");

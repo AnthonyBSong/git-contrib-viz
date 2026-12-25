@@ -71,8 +71,8 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
     .map((_, i) => (n === 1 ? "0" : (i / (n - 1)).toFixed(4)))
     .join(";");
 
-  // Sprites are emitted into <defs> only if something actually uses them, so a
-  // `single` run never carries the followers' artwork.
+  // Sprites go into <defs> when a figure or a cell uses them, and so does every sprite a mix can deal (below):
+  // a `single` run never carries the followers' artwork.
   const used = new Set<string>();
   const sprite = (name: string): ResolvedSprite => {
     const found = theme.sprites[name];
@@ -85,12 +85,7 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
   let length = 0;
   const counted = (piece: string): string => {
     length += Buffer.byteLength(piece); // as the file will hold it: a letter outside Latin takes two or three bytes
-    if (length > MAX_SVG_LENGTH) {
-      throw new Error(
-        `theme "${theme.id}" makes a drawing of more than ${MAX_SVG_LENGTH / (1024 * 1024)} MB: ` +
-          `use smaller sprites, and put large typed-in ones in files`
-      );
-    }
+    if (length > MAX_SVG_LENGTH) throw tooLarge(theme);
     return piece;
   };
 
@@ -155,6 +150,9 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
   const leader = counted(renderFigure(theme.leader, context));
   const followers =
     formation === "train" ? theme.followers.map((f) => counted(renderFigure(f, context))) : [];
+  // Every drawing a mix can deal is carried, whichever this calendar dealt: which drawings a chart carries does not
+  // depend on the calendar.
+  for (const mix of Object.values(mixes)) for (const variant of mix ?? []) sprite(variant.sprite);
 
   const defs = counted(collectDefs(theme, used));
 
@@ -291,7 +289,7 @@ function renderFigure(figure: ResolvedFigure, context: FigureContext): string {
 }
 
 /**
- * Renders the figure's artwork for every direction it actually travels in.
+ * Renders the figure's artwork in every pose it has.
  *
  * A figure whose four directions resolve to one sprite — anything that rotates, or
  * ignores its heading — is drawn once. A figure with distinct poses draws each one
@@ -306,30 +304,47 @@ function renderPoses(
   spriteContext: { vars: Record<string, string>; series: (table: DirectionSeries) => string }
 ): string {
   const { keyTimes, totalDuration, boosted, swap } = context;
-  // Every figure changes on the same step — the one the leader eats the bonus on.
+  // Every figure changes on the same step — the one a bonus is eaten on.
   const perStep = headings.map((d, i) => {
     const name = figure.sprites[d];
     return boosted[i] ? swap[name] ?? name : name;
   });
-  const distinct = [...new Set(perStep)];
+  // Every pose the figure has, whether this route shows it or not, so that how large the drawing is depends on the
+  // route's length and not on which ways it happens to go. The swapped poses only when a bonus is eaten at all.
+  const own = Object.values(figure.sprites);
+  const swapped = boosted.some(Boolean) ? own.map((name) => swap[name]).filter((name) => name !== undefined) : [];
+  const distinct = [...new Set([...perStep, ...own, ...swapped])];
 
   if (distinct.length === 1) {
     return renderSprite(context.sprite(distinct[0]), spriteContext);
   }
 
+  // Each pose is counted as it is made, so that a figure too large for any drawing stops before all of it is built.
+  // A pose's length in UTF-16 units is never more than its bytes, which the drawing's own count goes by.
+  let size = 0;
   return distinct
     .map((name) => {
+      const pose = renderSprite(context.sprite(name), spriteContext);
+      size += pose.length;
+      if (size > MAX_SVG_LENGTH) throw tooLarge(context.theme);
       const values = perStep.map((p) => (p === name ? 1 : 0));
       return `<g opacity="${values[0]}">
       <animate attributeName="opacity" values="${values.join(";")}"
         keyTimes="${keyTimes}" dur="${totalDuration}s" repeatCount="indefinite" calcMode="discrete"/>
-      ${renderSprite(context.sprite(name), spriteContext)}
+      ${pose}
     </g>`;
     })
     .join("\n      ");
 }
 
-/** Emits `<defs>` for the symbol sprites this drawing actually referenced. */
+function tooLarge(theme: Theme): Error {
+  return new Error(
+    `theme "${theme.id}" makes a drawing of more than ${MAX_SVG_LENGTH / (1024 * 1024)} MB: ` +
+      `use smaller sprites, and put large typed-in ones in files`
+  );
+}
+
+/** Emits `<defs>` for the symbol sprites in `used`: those the drawing draws, and every one a mix can deal. */
 function collectDefs(theme: Theme, used: Set<string>): string {
   const symbols = new Map<string, string>();
   for (const name of used) {

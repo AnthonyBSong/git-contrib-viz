@@ -217,7 +217,9 @@ works, not a mistake in the theme.
   works without. For size: Pac-Man's dot is a circle of radius 3.5 at the
   centre of the 14-wide cell, (7, 7), and his cherry fills most of the cell.
 - **Files.** Paths start at the theme folder and must stay inside it. Only
-  `.svg`. A drawing should have a `viewBox`; it is scaled to fit the cell.
+  `.svg`. Write a name as it is spelled on disk, capitals and accents included,
+  with `/` between folders: GitHub runs the Action on Linux, where
+  `Sprites/Hotdog.svg` is not `sprites/hotdog.svg`. A drawing should have a `viewBox`; it is scaled to fit the cell.
   A size in `%` on the `<svg>` tag does not count as one. A `transform` on that
   tag is left out, with a warning: put it on a `<g>` around the drawing.
 - **Size.** `svg=` markup is written into every cell that shows it and may be

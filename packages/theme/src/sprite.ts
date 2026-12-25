@@ -210,12 +210,6 @@ function fromSource(name: string, spec: SpriteSpec, options: ResolveSpriteOption
   if (spec.file !== undefined && viewBox === undefined) {
     own.warnings.push(`the file has no viewBox and no width and height to go by, so it is read as ${cellSize} by ${cellSize} units: add a viewBox`);
   }
-  // Typed-in markup is pasted once for each figure, ids and all, and a url(#id) finds the first of them.
-  if (!needsSymbol && PER_FIGURE.test(inner) && /[ \t\n\r]id="/.test(inner) && /url\(#|href="#/.test(inner)) {
-    own.warnings.push(
-      "every figure drawn with this sprite shares its ids, so a gradient, clip path or filter reached by url(#…) shows the first figure's values: put the {{placeholder}} on the shape itself"
-    );
-  }
   // The DOCTYPE is cut out, so a reference to something it declared is left as text.
   if (/<!ENTITY/i.test(raw) && /&amp;[A-Za-z_][\w.-]*;/.test(inner)) {
     own.warnings.push("the drawing uses entities its DOCTYPE declares, which are not filled in: export without them");
@@ -339,6 +333,31 @@ function reportWarnings(name: string, warnings: string[], report?: SanitizeRepor
   if (warnings.length > shown) report?.warnings.push(`sprite "${name}": and ${warnings.length - shown} more warnings`);
 }
 
+/**
+ * Whether a placeholder that can differ from one figure to the next sits in an element that the markup reaches by
+ * its id, or inside one: what a url(#id) or href="#id" finds shows only the first figure's values. Goes tag by tag
+ * through cleaned markup, with a stack of the elements open there, each marked when it or one around it is reached.
+ */
+export function placeholderUnderId(markup: string): boolean {
+  const reached = new Set([...markup.matchAll(/url\(\s*['"]?#([^)'"\s]+)|href="#([^"]+)"/g)].map((m) => m[1] ?? m[2]));
+  const open: boolean[] = [];
+  let after = 0; // where the text since the last tag starts
+  for (const tag of markup.matchAll(/<(\/?)[^>]*>/g)) {
+    const under = open.length > 0 && open[open.length - 1];
+    if (under && PER_FIGURE.test(markup.slice(after, tag.index))) return true;
+    after = tag.index! + tag[0].length;
+    if (tag[1]) {
+      open.pop();
+      continue;
+    }
+    const id = /[ \t\n\r]id="([^"]*)"/.exec(tag[0]);
+    const marked = under || (id !== null && reached.has(id[1]));
+    if (marked && PER_FIGURE.test(tag[0])) return true;
+    if (!tag[0].endsWith("/>")) open.push(marked);
+  }
+  return false;
+}
+
 /** Refuses a series that could not be filled into a placeholder, where theme.json is read. */
 function checkSeries(name: string, series: SpriteSpec["series"]): void {
   for (const [key, table] of Object.entries(series ?? {})) {
@@ -403,11 +422,13 @@ export function renderSprite(sprite: ResolvedSprite, context: SpriteContext = {}
     filled = true;
     return valueFor(sprite, key, context);
   });
-  // A value can start a setting of its own in a style, or name an element in a begin: those are checked again.
+  // A value can start a setting of its own in a style, or name an element in a begin: those are checked again. A
+  // style is refused, not dropped: dropped, how large a drawing is would depend on which way its route ends.
   if (filled) {
     markup = markup.replace(REFILLED, (all, space: string, name: "style" | "begin" | "end", value: string) => {
       const kept = refilled(name, value);
-      return kept === undefined ? "" : `${space}${name}="${kept}"`;
+      if (kept === undefined) throw new Error(`sprite "${sprite.name}": a value filled into its style starts a setting the cleaner takes out`);
+      return `${space}${name}="${kept}"`;
     });
   }
   markup = markup.split(HOLE).join(children);

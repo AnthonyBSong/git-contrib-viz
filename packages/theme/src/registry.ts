@@ -23,9 +23,6 @@ export const MANIFEST_FILENAME = "theme.json";
 /** Refuses absurd artwork before it becomes an unservable SVG. */
 const MAX_SPRITE_BYTES = 4 * 1024 * 1024;
 
-/** Total artwork size that earns a warning — a README has to serve this. */
-const SPRITE_BUDGET_WARN_BYTES = 512 * 1024;
-
 /** Total artwork size that is refused. A file named by two sprites is read, cleaned and written twice, and counts twice. */
 const MAX_THEME_BYTES = 8 * 1024 * 1024;
 
@@ -248,6 +245,10 @@ export function createDirectoryLoader(dir: string, report?: SanitizeReport): Spr
       if (path.isAbsolute(relativePath)) {
         throw new Error(`${named} must be relative to the theme directory`);
       }
+      // Even a path that comes back in, "../my-theme/x.svg", works only while the folder keeps its name.
+      if (relativePath.split(/[\\/]/).includes("..")) {
+        throw new Error(`${named} escapes the theme directory: name it from the theme folder down, without ..`);
+      }
 
       const resolved = path.resolve(root, relativePath);
       if (resolved !== root && !resolved.startsWith(root + path.sep)) {
@@ -260,7 +261,10 @@ export function createDirectoryLoader(dir: string, report?: SanitizeReport): Spr
       let stat: fs.Stats;
       try {
         stat = fs.statSync(resolved);
-      } catch {
+      } catch (err) {
+        // Only a missing file is the theme's fault; a failing disk or too many open files is this computer's.
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
         throw new Error(`${named} not found in ${root}`);
       }
       if (!stat.isFile()) throw new Error(`${named} is not a file`);
@@ -272,15 +276,11 @@ export function createDirectoryLoader(dir: string, report?: SanitizeReport): Spr
         );
       }
 
-      // Said once, when the total first goes over.
-      const before = totalBytes;
       totalBytes += stat.size;
       if (totalBytes > MAX_THEME_BYTES) {
-        throw new Error(`the theme's sprite files come to more than ${formatBytes(MAX_THEME_BYTES)} in all`);
-      }
-      if (before <= SPRITE_BUDGET_WARN_BYTES && totalBytes > SPRITE_BUDGET_WARN_BYTES) {
-        report?.warnings.push(
-          `theme artwork is over ${formatBytes(SPRITE_BUDGET_WARN_BYTES)}; the generated SVG will be large`
+        throw new Error(
+          `the theme's sprite files come to more than ${formatBytes(MAX_THEME_BYTES)} in all, where a file counts once ` +
+            `for each sprite that names it: to show one drawing in several places, use one sprite in each of them`
         );
       }
 

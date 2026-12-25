@@ -617,6 +617,11 @@ test("a sprite file cannot escape its theme directory", () => {
     sprites: { blob: MINIMAL.sprites.blob, hero: { file: "../outside.svg" } },
   });
   assert.throws(() => theme.loadTheme(dir), /sprite file "\.\.\/outside\.svg" escapes the theme directory/);
+  // A path that comes back in works only while the folder keeps its name, so it is refused too, as the compiler does.
+  for (const file of [`../${path.basename(dir)}/art/hero.svg`, "art/../art/hero.svg"]) {
+    const back = writeTheme({ ...MINIMAL, sprites: { blob: MINIMAL.sprites.blob, hero: { file } } }, { "art/hero.svg": HERO_SVG });
+    assert.throws(() => theme.loadTheme(back), /escapes the theme directory: name it from the theme folder down, without \.\./);
+  }
 
   const notSvg = writeTheme({ ...MINIMAL, sprites: { blob: MINIMAL.sprites.blob, hero: { file: "art/hero.png" } } }, { "art/hero.png": "x" });
   assert.throws(() => theme.loadTheme(notSvg), /sprite file "art\/hero\.png" must be an \.svg file/);
@@ -925,11 +930,30 @@ test("a placeholder may stand wherever a value cannot change what the markup mea
 
   // A typed-in sprite is pasted once for each figure, ids and all, so a gradient reached by id shows one figure's colour.
   const shared = { inline: `<defs><linearGradient id="body"><stop stop-color="{{coat}}"/></linearGradient></defs><rect width="14" height="14" fill="url(#body)"/>` };
-  const told = { warnings: [] };
-  theme.loadTheme(writeTheme({ ...MINIMAL, sprites: { ...MINIMAL.sprites, shared }, figures: { leader: { sprite: "shared", vars: { coat: "red" } } } }, { "art/hero.svg": HERO_SVG }), { report: told });
-  assert.match(told.warnings.join("\n"), /sprite "shared": every figure drawn with this sprite shares its ids/);
-  // Not when nothing reaches an id, or when what is filled in is the same for every figure.
-  for (const inline of [`<g id="body"><rect fill="{{coat}}"/></g>`, `<circle id="c" r="5"><animate attributeName="r" dur="{{dur}}s" keyTimes="{{keyTimes}}" values="1;2"/></circle><use href="#c"/>`]) {
+  const warned = (sprites, figures, collectibles = MINIMAL.collectibles) => {
+    const told = { warnings: [] };
+    theme.loadTheme(writeTheme({ ...MINIMAL, sprites: { ...MINIMAL.sprites, ...sprites }, figures, collectibles }, { "art/hero.svg": HERO_SVG }), { report: told });
+    return told.warnings.join("\n");
+  };
+  const coat = (sprite, colour) => ({ sprite, vars: { coat: colour } });
+  assert.match(warned({ shared }, { leader: coat("shared", "red"), followers: [coat("hero", "red"), coat("shared", "blue")] }), /sprite "shared": 2 figures draw it, and they share its ids/);
+  // A mirror of it is the same markup, and so is a pose a bonus swaps in.
+  const left = { from: "shared", flipX: true };
+  assert.match(warned({ shared, left }, { leader: coat("shared", "red"), followers: [{ sprites: { right: "left", left: "left", up: "left", down: "left" }, vars: { coat: "blue" } }] }), /sprite "shared": 2 figures draw it/);
+  const swapped = { ...MINIMAL.collectibles, bonus: { sprite: "blob", rate: 0.1, effect: { duration: 5, swap: { hero: "shared" } } } };
+  assert.match(warned({ shared }, { leader: coat("hero", "red"), followers: [coat("hero", "blue"), coat("hero", "green")] }, swapped), /sprite "shared": 3 figures draw it/);
+  // Not when one figure draws it, or when each figure has a sprite of its own.
+  assert.strictEqual(warned({ shared }, { leader: coat("shared", "red") }), "");
+  assert.strictEqual(warned({ shared, other: shared }, { leader: coat("shared", "red"), followers: [coat("other", "blue")] }), "");
+  // Not when nothing reaches an id, when what is filled in is the same for every figure, or when the placeholder is
+  // on the shape that uses the gradient, outside anything with an id.
+  for (const inline of [
+    `<g id="body"><rect fill="{{coat}}"/></g>`,
+    `<circle id="c" r="5"><animate attributeName="r" dur="{{dur}}s" keyTimes="{{keyTimes}}" values="1;2"/></circle><use href="#c"/>`,
+    `<defs><linearGradient id="g"><stop stop-color="#fff"/></linearGradient></defs><rect style="fill: url(#g); stroke: {{coat}}"/>`,
+    // Inkscape gives every element an id: one that nothing reaches is not shared.
+    `<defs id="defs1"><linearGradient id="g"><stop stop-color="#fff"/></linearGradient></defs><g id="layer1"><path id="path1" d="M0 0h4v4z" style="fill: {{coat}}"/><circle id="c1" r="3" fill="url(#g)"/></g>`,
+  ]) {
     const quiet = { warnings: [] };
     theme.loadTheme(writeTheme({ ...MINIMAL, sprites: { ...MINIMAL.sprites, quiet: { inline } }, figures: { leader: { sprite: "quiet", vars: { coat: "red" } } } }, { "art/hero.svg": HERO_SVG }), { report: quiet });
     assert.deepStrictEqual(quiet.warnings, []);
@@ -1122,8 +1146,8 @@ test("a cell in the corner is in a group of its own, like every other", () => {
 test("what a figure's values make of a style or a begin is checked again", () => {
   const draw = (markup, vars) => theme.renderSprite({ name: "s", kind: "inline", markup, series: {} }, { vars, children: "<animate/>" });
   // A value cannot add a setting the cleaner would have taken out, whether it names it or finishes its name.
-  assert.strictEqual(draw(`<rect style="fill: {{c}}: section 41"/>`, { c: "#fc0; counter-set" }), `<g><animate/><rect/></g>`);
-  assert.strictEqual(draw(`<rect style="counter-{{k}}: {{v}}"/>`, { k: "set", v: "section 41" }), `<g><animate/><rect/></g>`);
+  assert.throws(() => draw(`<rect style="fill: {{c}}: section 41"/>`, { c: "#fc0; counter-set" }), /sprite "s": a value filled into its style/);
+  assert.throws(() => draw(`<rect style="counter-{{k}}: {{v}}"/>`, { k: "set", v: "section 41" }), /starts a setting the cleaner takes out/);
   assert.strictEqual(draw(`<rect style="fill: {{c}}"/>{{children}}`, { c: "#fc0" }), `<rect style="fill: #fc0"/><animate/>`);
   // A begin may differ from figure to figure, and still cannot name an element of the page.
   assert.strictEqual(draw(`<set attributeName="x" to="1" begin="-{{phase}}s"/>`, { phase: "0.25" }), `<g><animate/><set attributeName="x" to="1" begin="-0.25s"/></g>`);
@@ -1202,6 +1226,42 @@ test("a drawing cannot change how the page around it counts, focuses or points",
   const [kept, said] = clean(`<rect ${"a".repeat(60000)}="1" fill="red"/>`);
   assert.strictEqual(kept, `<rect fill="red"/>`);
   assert.ok(said[0].length < 120, said[0]);
+});
+
+test("every drawing a mix can deal is in the chart, whichever this calendar dealt", () => {
+  // Counted picks are dealt first: here every wall is a blob, and the tower is dealt to none of them.
+  const tower = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#0e0e0e"/></svg>`;
+  const manifest = { ...MINIMAL, sprites: { ...MINIMAL.sprites, tower: { file: "art/tower.svg" } }, terrain: { wall: [{ sprite: "blob", count: 1000 }, { sprite: "tower", weight: 1 }] } };
+  const svg = createSvg(buildGrid(fixture()), theme.loadTheme(writeTheme(manifest, { "art/hero.svg": HERO_SVG, "art/tower.svg": tower })), {});
+  assert.ok(!/<use[^>]*sprite-tower/.test(svg), "no wall should be a tower");
+  assert.match(svg, /<symbol[^>]*sprite-tower[\s\S]*#0e0e0e/, "the tower's drawing is carried all the same");
+});
+
+test("every pose a figure has is drawn, whatever its route, so a drawing's size does not hang on the calendar", () => {
+  // One contribution: the figure never moves, and shows only its first pose.
+  const still = buildGrid({ weeks: [{ contributionDays: [{ date: "2026-01-01", contributionCount: 3 }] }] });
+  const coloured = (fill) => ({ inline: `<rect width="14" height="14" fill="${fill}"/>` });
+  const manifest = {
+    ...MINIMAL,
+    sprites: { ...MINIMAL.sprites, east: coloured("#ff0000"), west: coloured("#0000ff"), north: coloured("#00ff00"), south: coloured("#ffff00") },
+    figures: { leader: { sprites: { right: "east", left: "west", up: "north", down: "south" } } },
+  };
+  const svg = createSvg(still, theme.loadTheme(writeTheme(manifest, { "art/hero.svg": HERO_SVG })), { formation: "single" });
+  for (const fill of ["#ff0000", "#0000ff", "#00ff00", "#ffff00"]) assert.ok(svg.includes(`fill="${fill}"`), `the ${fill} pose is not drawn`);
+});
+
+test("a large chart is said from what the drawings keep, not from the size of the files", () => {
+  const load = (file) => {
+    const report = { warnings: [] };
+    theme.loadTheme(writeTheme(MINIMAL, { "art/hero.svg": file }), { report });
+    return report.warnings.filter((warning) => warning.includes("KB once cleaned"));
+  };
+  // Illustrator keeps its own copy of a drawing in a file. The chart does not.
+  const editorData = `<svg viewBox="0 0 10 10"><metadata>${"x".repeat(700 * 1024)}</metadata><rect width="10" height="10"/></svg>`;
+  assert.deepStrictEqual(load(editorData), []);
+  const drawing = `<svg viewBox="0 0 10 10"><path d="${"M1 1h1".repeat(120 * 1024)}"/></svg>`;
+  assert.deepStrictEqual(load(drawing).length, 1);
+  assert.match(load(drawing)[0], /^the drawings come to 7\d\d KB once cleaned, and every chart carries them/);
 });
 
 test("a theme much larger than its drawings is still read quickly, and said briefly", () => {

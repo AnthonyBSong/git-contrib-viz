@@ -1,0 +1,3 @@
+9:10 error: name holds RIGHT-TO-LEFT OVERRIDE, which does not show, or changes how a terminal shows the text around it
+11:12 error: author holds U+2065, which does not show, or changes how a terminal shows the text around it
+12:14 error: homepage holds VARIATION SELECTOR-18 where no letter or emoji needs one, so it could hide text

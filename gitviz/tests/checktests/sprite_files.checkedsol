@@ -1,5 +1,5 @@
 3:32 error: sprite "missing": file "sprites/missing.svg" was not found; paths start at the folder the script is in
-4:32 error: sprite "outside": file "../parsetests/a.svg" is outside the theme folder
+4:32 error: sprite "outside": file "../parsetests/a.svg" has .. in it: name it from the theme folder down, like sprites/hotdog.svg, since the folder can have any name once it is downloaded
 5:33 error: sprite "absolute": file "/etc/tile.svg" must be a path inside the theme folder, not an absolute one
 6:32 error: sprite "not-svg": file "sprites/notes.txt" must be an .svg file
 7:33 error: sprite "not-text": file must be a path in quotes

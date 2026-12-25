@@ -303,7 +303,8 @@ the `/` and `*` of a comment mark; an attribute that does either is removed. A
 placeholder in `href` or inside `url(…)` is removed with the reference. A `style`,
 `begin` or `end` is checked again once a figure's values are in it: a value with a
 `;` could start a setting of its own (`fill: {{c}}` filled with `red; counter-set`),
-and one with a dot could name an element in a `begin`. What fails is left out. So
+and one with a dot could name an element in a `begin`. A `style` that fails stops
+the drawing with an error; a part of a `begin` or `end` that fails is left out. So
 `begin="-{{phase}}s"` can start each figure at its own time. What is
 filled in is not read again, so a value cannot complete a placeholder of its
 own: `{{{{a}}}}` filled with `x` is the text `{{x}}`. One sprite may hold 200
@@ -443,8 +444,8 @@ tags, keeps the parts it knows to be harmless, and writes those out again itself
   a second cap on what is left after cleaning: 16 MB for one drawing, and for all
   of a theme's drawings together. A file, or `theme.json` itself, that is a link to
   somewhere outside the theme directory is refused. Breaking any of these stops
-  the run with an error. Total artwork over 512 KB earns a warning, because a
-  README has to serve it.
+  the run with an error. Drawings that come to over 512 KB once cleaned earn a
+  warning, because every page that shows the chart has to load them.
 - Typed-in `inline` markup with no `viewBox` is written into every cell that shows
   it, so it is capped at 64 KB, measured after its ids are renamed. A bigger
   drawing belongs in a file, which is written once.

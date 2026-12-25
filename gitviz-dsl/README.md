@@ -58,6 +58,11 @@ theme = Theme(
 )
 ```
 
+A `file=` path starts at the folder the script is in. Write it as the name is
+spelled on disk, capitals and accents included, with `/` between folders:
+GitHub runs the Action on Linux, where `Sprites/Hotdog.svg` is not
+`sprites/hotdog.svg`, and the compiler says so on any computer.
+
 Compile it, then draw with it:
 
 ```bash
@@ -176,7 +181,16 @@ compile a script someone else wrote. A script may hold:
 - comments and docstrings
 
 Anything else (a variable, a loop, a function call, another import) is an
-error that names the line.
+error that names the line. So is a character that turns text round or moves
+it in a terminal (a right-to-left override, a control character such as an
+escape or a carriage return on its own; a tab is fine), or that does not show
+(tag letters outside the flags of England, Scotland and Wales, a zero-width
+space but between two words, one of them Thai, Lao, Khmer or Burmese),
+anywhere in the script, comments included: whoever downloads a theme reads its
+script. A joiner or selector is fine right where the letter or emoji that uses
+it needs it. The theme's name, description, author and homepage follow the
+same rule, as a file's name does in the shop; a description may run
+over several lines.
 
 ## Changing the language
 

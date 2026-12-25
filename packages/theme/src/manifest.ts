@@ -21,7 +21,7 @@ import type {
   ThemeManifest,
 } from "./types";
 import { createHash } from "crypto";
-import { FILLED, RESERVED, resolveSprites, valueProblem, type SpriteLoader } from "./sprite";
+import { FILLED, RESERVED, placeholderUnderId, resolveSprites, valueProblem, type SpriteLoader } from "./sprite";
 import { isXmlText, truncate, type SanitizeReport } from "./svg-asset";
 
 export const DEFAULT_LAYOUT = {
@@ -43,6 +43,8 @@ const LONGEST_ID = 64;
 
 /** The name is one line: a title, and what --list-themes shows. */
 const LONGEST_NAME = 200;
+/** What the drawings may come to, once cleaned, before the author is told that the chart will be large. */
+const LARGE_DRAWINGS = 512 * 1024;
 
 /** More figures than this is not a train any more, and each one is drawn on every step. */
 const MOST_FOLLOWERS = 100;
@@ -144,6 +146,16 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     );
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
+  }
+
+  // What the chart carries, measured once the drawings are cleaned: an editor's own data in a file goes, and so does
+  // whatever is not drawing. Every drawing is written once; typed-in markup once more for each cell that shows it.
+  let drawn = 0;
+  for (const drawing of new Set(Object.values(sprites).map((sprite) => sprite.symbolDefs ?? sprite.markup))) drawn += drawing.length;
+  if (drawn > LARGE_DRAWINGS) {
+    options.report?.warnings.push(
+      `the drawings come to ${Math.round(drawn / 1024)} KB once cleaned, and every chart carries them: a page that shows the chart has to load all of it`
+    );
   }
 
   const requireSprite = (name: unknown, field: string): string => {
@@ -266,6 +278,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
   // What a figure's sprites ask to have filled in is checked here as well, so that a theme does not draw in
   // one formation and fail in the other, or before a bonus is eaten and not after.
   const own = (table: object | undefined, key: string): boolean => !!table && Object.prototype.hasOwnProperty.call(table, key);
+  const drawers = new Map<string, { name: string; figures: Set<number> }>(); // typed-in markup, and who draws it
   [leader, ...followers].forEach((figure, i) => {
     const field = i === 0 ? "figures.leader" : `figures.followers[${i - 1}]`;
     const names = new Set(Object.values(figure.sprites));
@@ -273,12 +286,24 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     for (const name of names) {
       const sprite = sprites[name];
       if (sprite.kind !== "inline") continue;
+      if (!drawers.has(sprite.markup)) drawers.set(sprite.markup, { name, figures: new Set() });
+      drawers.get(sprite.markup)!.figures.add(i);
       for (const [, key] of sprite.markup.matchAll(/\{\{\s*([a-zA-Z_]\w*)\s*\}\}/g)) {
         if (RESERVED.includes(key) || own(figure.vars, key) || own(sprite.series, key)) continue;
         fail(`${field}: sprite "${name}" references {{${truncate(key)}}}, which the theme does not define (add it to the figure's "vars" or the sprite's "series")`);
       }
     }
   });
+
+  // Typed-in markup is pasted once for each figure that draws it, ids and all (a mirrored sprite shares its base's),
+  // and a url(#id) finds the first of them.
+  for (const [markup, { name, figures }] of drawers) {
+    if (figures.size > 1 && placeholderUnderId(markup)) {
+      options.report?.warnings.push(
+        `sprite "${name}": ${figures.size} figures draw it, and they share its ids, so a gradient, clip path or filter reached by url(#…) shows the first figure's values: put the {{placeholder}} on the shape itself, or give each figure a sprite of its own`
+      );
+    }
+  }
 
   const defaultFormation = manifest.defaultFormation ?? (followers.length > 0 ? "train" : "single");
   if (defaultFormation !== "single" && defaultFormation !== "train") {

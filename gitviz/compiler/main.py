@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from .checker import check, check_manifest
+from .checker import UNSEEN, called, check, check_manifest, hidden_at
 from .emitter import emit
 from .errors import CompilerError
 from .lowering import lower
@@ -65,9 +65,18 @@ def read_script(path):
     if Path(path).stat().st_size > LARGEST_SCRIPT:
         raise CompilerError(0, 0, f"the script is over {LARGEST_SCRIPT // 1024} KB; put big drawings in files and name them with file=")
     try:
-        source = Path(path).read_text(encoding="utf-8-sig")  # -sig: an editor's byte-order mark is fine
+        # -sig: an editor's byte-order mark is fine. A carriage return on its own is kept, to be found below.
+        with open(path, encoding="utf-8-sig", newline="") as file:
+            source = file.read().replace("\r\n", "\n")
     except UnicodeDecodeError:
-        raise CompilerError(0, 0, "the script is not UTF-8 text")
+        raise CompilerError(0, 0, "the script is not UTF-8 text: save it with the UTF-8 encoding")
+    # Whoever downloads a theme reads its script: nothing in it may read otherwise than it shows.
+    for number, line in enumerate(source.split("\n"), 1):
+        index = hidden_at(line.replace("\t", " "))
+        if index is not None and line[index] in UNSEEN:
+            raise CompilerError(number, index + 1, f"the script holds {called(line[index])} where no letter or emoji needs one, so it could hide text: delete it")
+        if index is not None:
+            raise CompilerError(number, index + 1, f"the script holds {called(line[index])}, which does not show, or turns the text round or moves it in a terminal, so the script does not read as it shows: delete it")
     return parse(source)
 
 
@@ -143,7 +152,8 @@ def run(args):
 def report(path, errors):
     """Prints errors as path:line:column error: message. Returns the exit code."""
     for error in errors:
-        print(printable(f"{path}:{error.line}:{error.column} error: {error.message}"), file=sys.stderr)
+        place = f"{path}:{error.line}:{error.column}" if error.line else str(path)  # line 0: the script as a whole
+        print(printable(f"{place} error: {error.message}"), file=sys.stderr)
     return 1
 
 

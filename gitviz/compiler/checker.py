@@ -14,7 +14,9 @@ import difflib
 import html
 import json
 import math
+import os
 import re
+import shlex
 import string
 import unicodedata
 from pathlib import Path
@@ -103,6 +105,7 @@ class Checker:
     def __init__(self, theme, theme_dir, base):
         self.theme = theme
         self.folder_name = Path(theme_dir).name
+        self.listings = {}  # what os.listdir found in each folder a sprite's file is in
         self.theme_dir = Path(theme_dir).resolve()
         self.base = base
         self.base_sprites = list(base["sprites"]) if base else []
@@ -130,6 +133,16 @@ class Checker:
             value = getattr(theme, setting)
             if value is not None and not (is_text(value) and value.strip().strip("\ufeff").strip()):
                 self.error(theme, setting, f"{setting} must be text (got {show(value)})")
+            # Printed in logs and lists of themes: no character that shows nothing there, but where an alphabet or an
+            # emoji needs one, as in a file's name. A description may run over lines.
+            index = hidden_at(value.replace("\n", " ").replace("\t", " ") if setting == "description" else value) if is_text(value) else None
+            hidden = None if index is None else value[index]
+            if setting == "name" and hidden and unicodedata.category(hidden) in ("Cc", "Cs"):
+                hidden = None  # said below: a name is one line of plain text
+            if hidden in UNSEEN:
+                self.error(theme, setting, f"{setting} holds {called(hidden)} where no letter or emoji needs one, so it could hide text")
+            elif hidden:
+                self.error(theme, setting, f"{setting} holds {called(hidden)}, which does not show, or changes how a terminal shows the text around it")
         # The name is printed in logs and written into the SVG's title, where some web pages run what stands between {{ and }}.
         if is_text(theme.name) and "{{" in theme.name:
             self.error(theme, "name", 'name may not hold "{{": some web pages run what stands between {{ and }}')
@@ -247,6 +260,12 @@ class Checker:
         if Path(sprite.file).suffix.lower() != ".svg":
             self.error(sprite, "file", f"{where}: file {show(sprite.file)} must be an .svg file")
             return
+        if "\\" in sprite.file:
+            self.error(sprite, "file", f"{where}: file {show(sprite.file)} has a \\ in it; put / between folders: on Linux, where GitHub runs the Action, \\ is part of a file name")
+            return
+        if ".." in sprite.file.split("/"):
+            self.error(sprite, "file", f"{where}: file {show(sprite.file)} has .. in it: name it from the theme folder down, like sprites/hotdog.svg, since the folder can have any name once it is downloaded")
+            return
         try:
             path = (self.theme_dir / sprite.file).resolve()
             found = path.is_file()
@@ -255,8 +274,55 @@ class Checker:
             return
         if self.theme_dir not in path.parents:
             self.error(sprite, "file", f"{where}: file {show(sprite.file)} is outside the theme folder")
+            return
+        spelled = self.spelled_on_disk(sprite.file)
+        written = "/".join(Path(os.path.normpath(sprite.file)).parts)
+        if spelled and unicodedata.normalize("NFC", spelled) == unicodedata.normalize("NFC", written):
+            # A folder's name can be typed another way too: each part that is, by its path from the theme folder, as
+            # it is on disk and as it is written. Renamed from the top down, so the folders above are written ones.
+            parts, on_disk = written.split("/"), spelled.split("/")
+            typed = [("/".join(parts[:i] + [on_disk[i]]), "/".join(parts[:i + 1])) for i in range(len(parts)) if parts[i] != on_disk[i]]
+            each = "each" if len(typed) > 1 else "it"
+            if all(c.isprintable() and c not in UNSEEN | INVISIBLE for c in written + spelled):  # printed as they are
+                # A name nothing in the folder has, as a Mac compares names: mv would move the drawing into such a folder.
+                taken = {folded(name) for name in os.listdir(self.theme_dir)}
+                aside = "_renaming"
+                while folded(aside) in taken:
+                    aside += "_"
+                # From the theme folder with ./ in front, so that mv does not read a name that starts with - as an option.
+                moves = "; ".join(f"mv {shlex.quote('./' + old)} {aside}; mv {aside} {shlex.quote('./' + new)}" for old, new in typed)
+                how = f"rename {each} to another name and back in Terminal, in the theme folder: {moves}"
+            else:
+                how = f"rename {each} to another name and back, typing the name, then type its file= again"
+            self.error(sprite, "file", f"{where}: file {show(sprite.file)} is typed another way than the name on disk, in {', '.join(show(new) for _, new in typed)}. They look the same, but a Mac saves a letter with a mark (é, ド, 한) as more than one character, where an editor types one, and on Linux, where GitHub runs the Action, they are different names. Use plain letters, or {how}")
+        elif spelled:
+            self.error(sprite, "file", f"{where}: file {show(sprite.file)} is spelled {show(spelled)} on disk; write it the same way: on Linux, where GitHub runs the Action, no other spelling is found")
         elif not found:
             self.error(sprite, "file", f"{where}: file {show(sprite.file)} was not found; paths start at the folder the script is in")
+
+    def spelled_on_disk(self, relative):
+        """How a path in the theme folder is spelled on disk, when that is not how it is written; otherwise None.
+
+        A Mac or Windows disk finds "Sprites/Hotdog.svg" when asked for "sprites/hotdog.svg", and finds "café.svg" whichever
+        way its accent is typed. The disk GitHub runs the Action on finds neither, so the name must match the one listed.
+        """
+        current, spelled, differs = self.theme_dir, [], False
+        for part in Path(os.path.normpath(relative)).parts:
+            if part != "..":
+                if current not in self.listings:
+                    try:
+                        self.listings[current] = os.listdir(current)
+                    except OSError:
+                        self.listings[current] = []
+                names = self.listings[current]
+                if part not in names:
+                    alike = [name for name in names if folded(name) == folded(part)]
+                    if len(alike) != 1:
+                        return None
+                    part, differs = alike[0], True
+            spelled.append(part)
+            current = current / part
+        return "/".join(spelled) if differs else None
 
     def check_mirror(self, sprite):
         if not self.check_name(sprite, "mirror", f'sprite "{sprite.name}": mirror', sprite.mirror):
@@ -435,6 +501,95 @@ class Checker:
                 value = getattr(layout, setting)
                 if not (is_number(value) and 0 < value <= LARGEST_NUMBER):
                     self.error(layout, setting, f"layout {setting} must be a number above 0, at most {LARGEST_NUMBER} (got {show(value)})")
+
+
+# England's, Scotland's and Wales's flags are each a black flag followed by tag letters, which show nothing on their
+# own: whole, they show.
+FLAGS = ["\U0001F3F4" + "".join(chr(0xE0000 + ord(letter)) for letter in code) + "\U000E007F" for code in ("gbeng", "gbsct", "gbwls")]
+# Characters that show nothing but that names and text need: the joiners of Persian, of Indic letters and of emoji, the
+# selectors that pick how the character before them is drawn (an emoji, a form of a kanji, a Mongolian letter), the
+# Mongolian vowel separator, and the zero-width space that Thai, Lao, Khmer and Burmese keyboards type between words.
+# Two names that differ only in these look the same, so they count as one name.
+UNSEEN = {"\u200b", "\u200c", "\u200d", "\u180b", "\u180c", "\u180d", "\u180e", "\u180f", *map(chr, range(0xFE00, 0xFE10)),
+          *map(chr, range(0xE0100, 0xE01F0))}
+# Characters that show nothing, beyond the kinds that never print, and that nothing needs: a grapheme joiner, two Khmer
+# vowels, the Hangul fillers, the blank Braille cell, the hair space and the object replacement character.
+INVISIBLE = {"\u034f", "\u17b4", "\u17b5", "\u115f", "\u1160", "\u3164", "\uffa0", "\u2800", "\u200a", "\ufffc"}
+# Alphabets whose letters join, where a joiner keeps two letters apart (as in Persian) or together.
+JOINING = ("ARABIC", "SYRIAC", "NKO", "MONGOLIAN", "SINHALA", "ADLAM", "HANIFI", "MANDAIC", "MANICHAEAN", "PSALTER", "SOGDIAN", "CHORASMIAN")
+# Alphabets written without spaces between words, where a zero-width space marks where one word ends.
+UNSPACED = ("THAI", "LAO", "KHMER", "MYANMAR")
+
+
+def hidden_at(text):
+    """Where text first holds a character that shows nothing where nothing needs it, or that turns or moves the text
+    around it (a control character, a direction override), or None.
+
+    A joiner or selector is kept only right where a character uses one, so a run of them, or one after a plain
+    letter, cannot carry hidden text. Each kanji or emoji can still carry one selector.
+    """
+    for flag in FLAGS:
+        text = text.replace(flag, "#" * (len(flag) - 1) + "\U0001F3F4")  # whole, it shows: as the black flag, at its length
+    before = base = ""  # the character before, and the last one before that is not a mark on it
+    for index, character in enumerate(text):
+        kind = unicodedata.category(character)
+        # Not given out yet, and drawn as nothing whatever they come to be.
+        ignorable = kind == "Cn" and (character == "\u2065" or "\ufff0" <= character <= "\ufff8" or "\U000e0000" <= character <= "\U000e0fff")
+        if character in UNSEEN:
+            if not needed_after(before, character, base, text[index + 1:index + 2]):
+                return index
+        elif kind in ("Cc", "Cf", "Co", "Cs", "Zl", "Zp") or character in INVISIBLE or ignorable:
+            return index
+        before = character
+        if not kind.startswith("M"):
+            base = character
+    return None
+
+
+def needed_after(before, character, base, after):
+    """True when an alphabet or an emoji uses the joiner or selector `character` right after `before`: `base` is the
+    last character before it that is not a mark, and `after` the one after it, or ""."""
+    if character == "\u200b":
+        # Between two words, one of them Thai, Lao, Khmer or Burmese, whose keyboards type it there: a word ends in a
+        # letter, a digit or a full stop (Khmer ។), and starts with a letter or a digit.
+        ends, starts = base or " ", after or " "
+        alphabets = {unicodedata.name(ends, "").split(" ")[0], unicodedata.name(starts, "").split(" ")[0]}
+        words = unicodedata.category(ends)[0] in "LNP" and unicodedata.category(starts)[0] in "LN"
+        return words and not alphabets.isdisjoint(UNSPACED)
+    if before == "" or (before.isascii() and before not in "0123456789#*"):
+        return False
+    name = unicodedata.name(before, "")
+    ideograph = name.startswith(("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH"))
+    # A character this Python does not know yet is most likely a new emoji: it shows, as itself or as a box.
+    emoji = before not in UNSEEN and (unicodedata.category(before) in ("So", "Sm", "Sk", "Cn") or before in "\u203c\u2049\u2139\u3030\u303d")  # and ‼ ⁉ ℹ 〰 〽
+    # The last character that is not a mark is a letter, and of which alphabet. After a joiner, it is that joiner,
+    # so joiners cannot take turns with marks to make a run.
+    letter = base != "" and unicodedata.category(base).startswith("L")
+    alphabet = unicodedata.name(base, "").split(" ")[0] if letter else ""
+    if character in "\ufe0e\ufe0f":
+        return emoji or before in "0123456789#*"  # a keycap, 1️⃣, starts with a digit, # or *
+    if "\ufe00" <= character <= "\ufe0d":
+        return ideograph or emoji
+    if character >= "\U000e0100":
+        return ideograph
+    if "\u180b" <= character <= "\u180f":
+        return name.partition(" LETTER ")[0] == "MONGOLIAN"
+    # On a letter: after its virama, or right before one (Bengali র‍্য is RA, ZWJ, virama, YA), or after a letter that
+    # joins, with any marks on it (a Persian ZWNJ can follow a shadda).
+    virama = letter and (unicodedata.combining(before) == 9 or (before == base and unicodedata.combining(after or " ") == 9))
+    return virama or alphabet in JOINING or (character == "\u200d" and (emoji or before == "\ufe0f"))
+
+
+def called(character):
+    """A character by its Unicode name, or by its number when it has none."""
+    kind = "a control character, " if unicodedata.category(character) == "Cc" else ""
+    return unicodedata.name(character, f"{kind}U+{ord(character):04X}")
+
+
+def folded(name):
+    """A file name as a Mac or Windows disk compares it, and as it looks: capitals and the two ways of typing an accent
+    alike, and nothing that does not show."""
+    return unicodedata.normalize("NFC", "".join(character for character in name if character not in UNSEEN)).casefold()
 
 
 def show(value):

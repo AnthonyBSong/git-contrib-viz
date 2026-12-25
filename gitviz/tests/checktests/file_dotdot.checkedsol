@@ -1,0 +1,2 @@
+8:32 error: sprite "back-in": file "../checktests/sprites/tile.svg" has .. in it: name it from the theme folder down, like sprites/hotdog.svg, since the folder can have any name once it is downloaded
+9:36 error: sprite "up-and-down": file "sprites/../sprites/tile.svg" has .. in it: name it from the theme folder down, like sprites/hotdog.svg, since the folder can have any name once it is downloaded
