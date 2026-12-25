@@ -313,6 +313,12 @@ test("split figures share out the grid: each walks, none meet, and everything is
   const tiny = buildGrid({ weeks: [{ contributionDays: [{ date: "2026-01-01", contributionCount: 3 }] }] });
   assert.strictEqual(splitRoutes(tiny, 10).length, 7);
   assert.deepStrictEqual(splitRoutes(buildGrid({ weeks: [] }), 4), []);
+  // One contribution on a week's Sunday, and as many figures as there are other cells: one of them walks to it, and
+  // nobody starts on it to stand there.
+  const sunday = buildGrid({ weeks: [{ contributionDays: [{ date: "2026-12-13", contributionCount: 2 }] }] });
+  for (const figures of [5, 6]) {
+    assert.ok(splitRoutes(sunday, figures).some((route) => route.length > 1), `${figures} figures all stand still`);
+  }
 });
 
 test("the split formation draws every figure on its own route", () => {

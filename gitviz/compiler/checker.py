@@ -276,6 +276,11 @@ class Checker:
             self.error(sprite, "file", f"{where}: file {show(sprite.file)} is outside the theme folder")
             return
         spelled = self.spelled_on_disk(sprite.file)
+        # A file's name may hold only what shows: the name on disk where it is written another way, or else as written.
+        unseen = next((character for character in spelled or sprite.file if shows_nothing(character)), None)
+        if unseen:
+            self.error(sprite, "file", f"{where}: file {show(sprite.file)} has {called(unseen)} in its name{' on disk' if spelled else ''}, which does not show, and a file's name may hold only characters that show: rename the file, and write its new name here")
+            return
         written = "/".join(Path(os.path.normpath(sprite.file)).parts)
         if spelled and unicodedata.normalize("NFC", spelled) == unicodedata.normalize("NFC", written):
             # A folder's name can be typed another way too: each part that is, by its path from the theme folder, as
@@ -283,7 +288,7 @@ class Checker:
             parts, on_disk = written.split("/"), spelled.split("/")
             typed = [("/".join(parts[:i] + [on_disk[i]]), "/".join(parts[:i + 1])) for i in range(len(parts)) if parts[i] != on_disk[i]]
             each = "each" if len(typed) > 1 else "it"
-            if all(c.isprintable() and c not in UNSEEN | INVISIBLE for c in written + spelled):  # printed as they are
+            if all(c.isprintable() for c in written + spelled):  # printed as they are
                 # A name nothing in the folder has, as a Mac compares names: mv would move the drawing into such a folder.
                 taken = {folded(name) for name in os.listdir(self.theme_dir)}
                 aside = "_renaming"
@@ -511,10 +516,10 @@ class Checker:
 # England's, Scotland's and Wales's flags are each a black flag followed by tag letters, which show nothing on their
 # own: whole, they show.
 FLAGS = ["\U0001F3F4" + "".join(chr(0xE0000 + ord(letter)) for letter in code) + "\U000E007F" for code in ("gbeng", "gbsct", "gbwls")]
-# Characters that show nothing but that names and text need: the joiners of Persian, of Indic letters and of emoji, the
+# Characters that show nothing but that text needs: the joiners of Persian, of Indic letters and of emoji, the
 # selectors that pick how the character before them is drawn (an emoji, a form of a kanji, a Mongolian letter), the
 # Mongolian vowel separator, and the zero-width space that Thai, Lao, Khmer and Burmese keyboards type between words.
-# Two names that differ only in these look the same, so they count as one name.
+# A theme's text and its script may hold one where it is needed. A file's name may hold none.
 UNSEEN = {"\u200b", "\u200c", "\u200d", "\u180b", "\u180c", "\u180d", "\u180e", "\u180f", *map(chr, range(0xFE00, 0xFE10)),
           *map(chr, range(0xE0100, 0xE01F0))}
 # Characters that show nothing, beyond the kinds that never print, and that nothing needs: a grapheme joiner, two Khmer
@@ -526,9 +531,18 @@ JOINING = ("ARABIC", "SYRIAC", "NKO", "MONGOLIAN", "SINHALA", "ADLAM", "HANIFI",
 UNSPACED = ("THAI", "LAO", "KHMER", "MYANMAR")
 
 
+def shows_nothing(character):
+    """True for a character that shows nothing, or that turns or moves the text around it (a control character, a
+    direction override)."""
+    kind = unicodedata.category(character)
+    # Not given out yet, and drawn as nothing whatever they come to be.
+    ignorable = kind == "Cn" and (character == "\u2065" or "\ufff0" <= character <= "\ufff8" or "\U000e0000" <= character <= "\U000e0fff")
+    return kind in ("Cc", "Cf", "Co", "Cs", "Zl", "Zp") or character in UNSEEN or character in INVISIBLE or ignorable
+
+
 def hidden_at(text):
-    """Where text first holds a character that shows nothing where nothing needs it, or that turns or moves the text
-    around it (a control character, a direction override), or None.
+    """Where a theme's text or its script first holds a character that shows nothing where nothing needs it, or that
+    turns or moves the text around it, or None.
 
     A joiner or selector is kept only right where a character uses one, so a run of them, or one after a plain
     letter, cannot carry hidden text. Each kanji or emoji can still carry one selector.
@@ -537,16 +551,13 @@ def hidden_at(text):
         text = text.replace(flag, "#" * (len(flag) - 1) + "\U0001F3F4")  # whole, it shows: as the black flag, at its length
     before = base = ""  # the character before, and the last one before that is not a mark on it
     for index, character in enumerate(text):
-        kind = unicodedata.category(character)
-        # Not given out yet, and drawn as nothing whatever they come to be.
-        ignorable = kind == "Cn" and (character == "\u2065" or "\ufff0" <= character <= "\ufff8" or "\U000e0000" <= character <= "\U000e0fff")
         if character in UNSEEN:
             if not needed_after(before, character, base, text[index + 1:index + 2]):
                 return index
-        elif kind in ("Cc", "Cf", "Co", "Cs", "Zl", "Zp") or character in INVISIBLE or ignorable:
+        elif shows_nothing(character):
             return index
         before = character
-        if not kind.startswith("M"):
+        if not unicodedata.category(character).startswith("M"):
             base = character
     return None
 
@@ -555,12 +566,13 @@ def needed_after(before, character, base, after):
     """True when an alphabet or an emoji uses the joiner or selector `character` right after `before`: `base` is the
     last character before it that is not a mark, and `after` the one after it, or ""."""
     if character == "\u200b":
-        # Between two words, one of them Thai, Lao, Khmer or Burmese, whose keyboards type it there: a word ends in a
-        # letter, a digit or a full stop (Khmer ។), and starts with a letter or a digit.
+        # Between two characters that show, one of them Thai, Lao, Khmer or Burmese, whose keyboards type it between
+        # words: a letter, a digit, a punctuation mark or a symbol on each side. So never at an end of the text, next
+        # to a space, or in a run.
         ends, starts = base or " ", after or " "
         alphabets = {unicodedata.name(ends, "").split(" ")[0], unicodedata.name(starts, "").split(" ")[0]}
-        words = unicodedata.category(ends)[0] in "LNP" and unicodedata.category(starts)[0] in "LN"
-        return words and not alphabets.isdisjoint(UNSPACED)
+        shows = unicodedata.category(ends)[0] in "LNPS" and unicodedata.category(starts)[0] in "LNPS"
+        return shows and not alphabets.isdisjoint(UNSPACED)
     if before == "" or (before.isascii() and before not in "0123456789#*"):
         return False
     name = unicodedata.name(before, "")
@@ -592,9 +604,11 @@ def called(character):
 
 
 def folded(name):
-    """A file name as a Mac or Windows disk compares it, and as it looks: capitals and the two ways of typing an accent
-    alike, and nothing that does not show."""
-    return unicodedata.normalize("NFC", "".join(character for character in name if character not in UNSEEN)).casefold()
+    """A file name as it looks, and as a Mac or Windows disk compares it: capitals, the two ways of typing an accent,
+    kinds of space and letters drawn as others (a full-width ｂ, the Roman numeral ⅿ, the digraph ǉ) alike, and nothing
+    that does not show. Two names that come to the same are taken for one."""
+    looks = "".join(" " if character.isspace() else character for character in name if not shows_nothing(character))
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", looks).casefold())
 
 
 def show(value):

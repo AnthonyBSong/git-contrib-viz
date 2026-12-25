@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from gitviz.compiler.main import compile_script  # noqa: E402
-from gitviz.compiler.checker import hidden_at  # noqa: E402
+from gitviz.compiler.checker import called, hidden_at  # noqa: E402
 from gitviz.shop import accept, largest_cells, name_problem, one_way  # noqa: E402
 
 EXAMPLE = ROOT / "gitviz-dsl" / "examples" / "zombie-town"
@@ -160,7 +160,7 @@ def test_names_have_to_be_ones_a_mac_and_windows_can_make():
             (folder / inner).mkdir()
             shutil.copy(folder / "sprites" / "bush.svg", folder / inner / "bush.svg")
     result = upload(odd_names)
-    refused_with(result, "sprites/\\x1b[2Kok\\n.svg: the name holds a control character, U+001B, which does not show, or changes how a terminal or a list of files shows the name: rename it, and its file= in theme.py")
+    refused_with(result, "sprites/\\x1b[2Kok\\n.svg: the name holds a control character, U+001B, which does not show, or changes how the name around it shows. A name may hold only characters that show, which leaves out some emoji, and words typed with a joiner or a zero-width space: rename it, and its file= in theme.py")
     refused_with(result, "sprites/evil\\u202egvs.svg: the name holds RIGHT-TO-LEFT OVERRIDE")
     refused_with(result, "sprites/bu\\u200bsh.svg: the name holds ZERO WIDTH SPACE")  # it would look like bush.svg
     refused_with(result, "sprites/COM\u00b9.svg: COM\u00b9 is a name Windows keeps for itself")
@@ -168,11 +168,11 @@ def test_names_have_to_be_ones_a_mac_and_windows_can_make():
     refused_with(result, "sprites/aux.svg: aux is a name Windows keeps for itself")
     refused_with(result, "sprites/con .svg: con is a name Windows keeps for itself")  # Windows drops the space
     assert "at most 255 bytes" in name_problem("\u732b" * 100 + ".svg"), "Linux holds no more, though a Mac does"
-    refused_with(result, "\\u200d: the name holds ZERO WIDTH JOINER where no letter or emoji needs one")
+    refused_with(result, "\\u200d: the name holds ZERO WIDTH JOINER, which does not show")
     refused_with(result, "sprites/\\u3000.svg: the name shows as nothing")
     refused_with(result, "sprites/my\\xa0bush.svg: looks the same as sprites/my bush.svg")
     refused_with(result, "sprites/.GIT: git cannot keep a file or folder with this name")
-    refused_with(result, ".gi\\u200ct: the name holds ZERO WIDTH NON-JOINER where no letter or emoji needs one")
+    refused_with(result, ".gi\\u200ct: the name holds ZERO WIDTH NON-JOINER, which does not show")
     # Letters after a black flag that make no flag would hide text in the name.
     hidden = "".join(chr(0xE0000 + ord(letter)) for letter in "rm -rf")
     assert "TAG" in name_problem(f"bush\U0001f3f4{hidden}\U000e007f.svg"), "text hidden in a flag"
@@ -186,43 +186,87 @@ def test_names_have_to_be_ones_a_mac_and_windows_can_make():
         assert "cannot start or end with a space, which looks like none" in (name_problem(name) or ""), name
     refused_with(upload(lambda f: (f / "accepted").write_text("")), "accepted: only theme.py and .svg drawings can be uploaded")
     assert not any(m.startswith(("accepted", "aux")) for m in result[1]), "a name started a line"
-    # Names people really use: a no-break space, the space a Japanese keyboard types, a Persian joiner, an emoji, a
-    # kanji in one of its forms, a symbol drawn as text, Scotland's flag, a Mongolian word with its vowel separator.
+    # Names people really use: a no-break space, the space a Japanese keyboard types, Persian, Thai and Mongolian
+    # words, a kanji, an emoji, one with a skin tone.
     def honest_names(folder):
-        for name in ("hot\u00a0dog.svg", "ねこ\u3000あるく.svg", "خانه\u200cها.svg", "\u2764\ufe0f heart.svg", "\u8fbb\U000e0100.svg",
-                     "\u271a\ufe0e medkit.svg", "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f.svg",
-                     "\u182c\u1820\u1837\u180e\u1820.svg"):
+        for name in ("hot\u00a0dog.svg", "ねこ\u3000あるく.svg", "\u062e\u0627\u0646\u0647.svg", "\u0e41\u0e21\u0e27\u0e14\u0e33.svg",
+                     "\u182c\u1820\u1837.svg", "\u8fbb.svg", "\U0001f436 dog.svg", "\U0001f469\U0001f3fd.svg"):
             shutil.copy(folder / "sprites" / "bush.svg", folder / "sprites" / name)
     accepted, messages, written, left = upload(honest_names)
     assert accepted, "\n".join(messages)
 
 
-def test_a_joiner_or_selector_has_to_stand_where_it_is_used():
-    # Each would let a name look like another one, show as nothing, or carry hidden text.
+def test_a_name_may_hold_only_characters_that_show():
+    # Not even where an alphabet or an emoji uses one: a Persian non-joiner, the zero-width space Thai keyboards type
+    # between words, a virama's joiner, a Mongolian vowel separator, a kanji's selector, a heart drawn as an emoji, a
+    # symbol drawn as text, a keycap, a family, a skin tone joined to an emoji, the rainbow flag, Scotland's flag.
+    for name in ("\u062e\u0627\u0646\u0647\u200c\u0647\u0627.svg", "\u0e41\u0e21\u0e27\u200b\u0e14\u0e33.svg", "\u0915\u094d\u200d\u0937.svg",
+                 "\u182c\u1820\u1837\u180e\u1820.svg", "\u8fbb\U000e0100.svg", "\u2764\ufe0f heart.svg", "\u271a\ufe0e medkit.svg", "1\ufe0f\u20e3.svg",
+                 "\U0001f468\u200d\U0001f469\u200d\U0001f467.svg", "\U0001f469\U0001f3fd\u200d\U0001f4bb.svg", "\U0001f3f3\ufe0f\u200d\U0001f308.svg",
+                 "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f.svg"):
+        assert "which does not show" in (name_problem(name) or ""), (name, name_problem(name))
+    # Nor anything else that shows nothing: an object replacement character, a private-use one, a hair space, a
+    # Mongolian selector this Python may not know yet.
     for name, said in (("bu\ufffcsh.svg", "OBJECT REPLACEMENT CHARACTER"), ("bu\uf860sh.svg", "U+F860"), ("bu\u200ash.svg", "HAIR SPACE"),
-                       ("b\u0335\ufe00ush.svg", "VARIATION SELECTOR-1 where"), ("\u0455\u0440\u043e\u043e\u043a\u0443\ufe01.svg", "VARIATION SELECTOR-2 where"),
-                       ("\u306d\U000e0100\u3053.svg", "VARIATION SELECTOR-17 where"), ("\u00e9\U000e0141.svg", "where"),
-                       ("\u8fbb\U000e0100\U000e0101.svg", "VARIATION SELECTOR-18 where"), ("hid\u200c\u200dden.svg", "where"),
-                       ("\u0645\u06cc\u200c\u200c\u062e.svg", "ZERO WIDTH NON-JOINER where"), ("\u2764\ufe0f\ufe0f.svg", "where"),
-                       ("bu\u200d\u094dsh.svg", "ZERO WIDTH JOINER where"), ("\u0628\u0651\u200c\u0651\u200c.svg", "ZERO WIDTH NON-JOINER where"),
-                       # Joiners taking turns with marks that draw as one, and a zero-width space after a Latin letter.
-                       ("bush\u1a60\u200d\u1a60\u200c.svg", "ZERO WIDTH NON-JOINER where"), ("\u0915\u200d\u094d\u200d\u094d.svg", "ZERO WIDTH JOINER where"),
-                       ("bu\u200bsh.svg", "ZERO WIDTH SPACE where"), ("\u0e41\u0e21\u0e27\u200b\u200b\u0e14\u0e33.svg", "ZERO WIDTH SPACE where"),
-                       # A zero-width space where no word follows, and two joiners on a kanji's selector before a virama.
-                       ("\u0e2b\u0e0d\u0e49\u0e32\u200b.svg", "ZERO WIDTH SPACE where"), ("\u5f71\ufe00\u200d\u094d.svg", "ZERO WIDTH JOINER where")):
+                       ("\u1820\u180f.svg", "which does not show")):
         assert said in (name_problem(name) or ""), (name, name_problem(name))
+    # A script may name no such file either, and is told which way round the two names differ.
+    with tempfile.TemporaryDirectory() as scratch:
+        folder = Path(scratch) / "zombie-town"
+        shutil.copytree(EXAMPLE, folder)
+        for path in [folder, *folder.rglob("*")]:
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        joined, plain = "sprites/\u062e\u0627\u0646\u0647\u200c\u0647\u0627.svg", "sprites/\u062e\u0627\u0646\u0647\u0647\u0627.svg"
+        said = lambda: "\n".join(error.message for error in compile_script(folder / "theme.py")[1])
+        shutil.copy(folder / "sprites" / "grass.svg", folder / joined)
+        change_script(folder, '"sprites/grass.svg"', f'"{joined}"')
+        assert "has ZERO WIDTH NON-JOINER in its name, which does not show" in said(), said()
+        change_script(folder, f'"{joined}"', f'"{plain}"')
+        assert "has ZERO WIDTH NON-JOINER in its name on disk, which does not show" in said(), said()
+        (folder / joined).rename(folder / plain)
+        assert said() == "", said()
+        # Written with a joiner, a kind of space or full-width letters that the name on disk does not have: its spelling.
+        for written, on_disk in ((joined, plain), ("sprites/my grass.svg", "sprites/my\u00a0grass.svg"), ("sprites/\uff47\uff52\uff41\uff53\uff53.svg", "sprites/grass.svg")):
+            shutil.copy(folder / "sprites" / "bush.svg", folder / on_disk)
+            change_script(folder, f'"{plain}"', f'"{written}"')
+            assert f"is spelled {json.dumps(on_disk, ensure_ascii=False)} on disk; write it the same way" in said(), (written, said())
+            change_script(folder, f'"{written}"', f'"{plain}"')
+
+
+def test_in_text_a_joiner_or_selector_has_to_stand_where_it_is_used():
+    # In a theme's text and its script. Each would show as nothing, or carry hidden text.
+    for text, named in (("bu\ufffcsh", "OBJECT REPLACEMENT CHARACTER"), ("bu\uf860sh", "U+F860"), ("bu\u200ash", "HAIR SPACE"),
+                        ("b\u0335\ufe00ush", "VARIATION SELECTOR-1"), ("\u0455\u0440\u043e\u043e\u043a\u0443\ufe01", "VARIATION SELECTOR-2"),
+                        ("\u306d\U000e0100\u3053", "VARIATION SELECTOR-17"), ("\u00e9\U000e0141", "VARIATION SELECTOR"),
+                        ("\u8fbb\U000e0100\U000e0101", "VARIATION SELECTOR-18"), ("hid\u200c\u200dden", "ZERO WIDTH"),
+                        ("\u0645\u06cc\u200c\u200c\u062e", "ZERO WIDTH NON-JOINER"), ("\u2764\ufe0f\ufe0f", "VARIATION SELECTOR-16"),
+                        ("bu\u200d\u094dsh", "ZERO WIDTH JOINER"), ("\u0628\u0651\u200c\u0651\u200c", "ZERO WIDTH NON-JOINER"),
+                        ("hid" + "\u200c\u200d" * 3 + "den", "ZERO WIDTH"), ("\u8fbb\ufe0f\ufe0f", "VARIATION SELECTOR-16"), ("\u732b \ufe0f", "VARIATION SELECTOR-16"),
+                        # Joiners taking turns with marks that draw as one, and two joiners on a kanji's selector before a virama.
+                        ("bush\u1a60\u200d\u1a60\u200c", "ZERO WIDTH NON-JOINER"), ("\u0915\u200d\u094d\u200d\u094d", "ZERO WIDTH JOINER"),
+                        ("\u5f71\ufe00\u200d\u094d", "ZERO WIDTH JOINER"),
+                        # A zero-width space between Latin letters, in a run, at the end, next to a space, with no Thai beside it.
+                        ("bu\u200bsh", "ZERO WIDTH SPACE"), ("\u0e41\u0e21\u0e27\u200b\u200b\u0e14\u0e33", "ZERO WIDTH SPACE"),
+                        ("\u0e2b\u0e0d\u0e49\u0e32\u200b", "ZERO WIDTH SPACE"), ("\u0e2b\u0e0d\u0e49\u0e32\u200b \u0e14\u0e33", "ZERO WIDTH SPACE"),
+                        ("(\u200b)", "ZERO WIDTH SPACE")):
+        index = hidden_at(text)
+        assert index is not None and named in called(text[index]), (text, index)
     # As alphabets and emoji use them: a virama's joiner, a Mongolian letter's selector, an emoji family, a keycap,
     # a skin tone joined to an emoji, Sinhala's joined letters, the rainbow flag, a heart on fire, Bengali's joiner
-    # before a virama (র‍্যালি), a Persian non-joiner after a shadda, and the zero-width space Thai, Khmer and Burmese
-    # keyboards type between words.
-    for name in ("\u0915\u094d\u200d\u0937.svg", "\u1820\u180b.svg", "\U0001f468\u200d\U0001f469\u200d\U0001f467.svg", "1\ufe0f\u20e3.svg",
-                 "\U0001f469\U0001f3fd\u200d\U0001f4bb.svg", "\u0dbb\u0dca\u200d\u0dba.svg", "\U0001f3f3\ufe0f\u200d\U0001f308.svg",
-                 "\u2764\ufe0f\u200d\U0001f525.svg", "\u09b0\u200d\u09cd\u09af\u09be\u09b2\u09bf.svg", "\u0628\u0646\u0651\u200c\u0647\u0627.svg",
-                 "\u0e41\u0e21\u0e27\u200b\u0e14\u0e33.svg", "\u1786\u17d2\u1798\u17b6\u200b\u1781\u17d2\u1798\u17c5.svg", "\u1000\u103c\u1031\u102c\u1004\u103a\u200b\u1014\u1000\u103a.svg",
-                 # ... after a word that ends in a digit or a full stop, or before one in those alphabets.
-                 "\u17e2\u17e0\u17e2\u17e6\u200b\u1786\u17d2\u1793\u17b6\u17c6.svg", "\u1786\u17d2\u1798\u17b6\u17d4\u200b\u1781\u17d2\u1798\u17c5.svg",
-                 "\u0e1b\u0e35\u200b2026\u200b\u0e19\u0e35\u0e49.svg", "Pac-Man\u200b\u0e43\u0e2b\u0e21\u0e48.svg"):
-        assert name_problem(name) is None, (name, name_problem(name))
+    # before a virama (র‍্যালি), a Persian non-joiner after a shadda, Scotland's flag, and the zero-width space Thai,
+    # Khmer and Burmese keyboards type between words.
+    for text in ("\u0915\u094d\u200d\u0937", "\u1820\u180b", "\U0001f468\u200d\U0001f469\u200d\U0001f467", "1\ufe0f\u20e3",
+                 "\U0001f469\U0001f3fd\u200d\U0001f4bb", "\u0dbb\u0dca\u200d\u0dba", "\U0001f3f3\ufe0f\u200d\U0001f308",
+                 "\u2764\ufe0f\u200d\U0001f525", "\u09b0\u200d\u09cd\u09af\u09be\u09b2\u09bf", "\u0628\u0646\u0651\u200c\u0647\u0627",
+                 "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+                 "\u0e41\u0e21\u0e27\u200b\u0e14\u0e33", "\u1786\u17d2\u1798\u17b6\u200b\u1781\u17d2\u1798\u17c5", "\u1000\u103c\u1031\u102c\u1004\u103a\u200b\u1014\u1000\u103a",
+                 # ... after a word that ends in a digit or a full stop, or next to a Latin word or a number.
+                 "\u17e2\u17e0\u17e2\u17e6\u200b\u1786\u17d2\u1793\u17b6\u17c6", "\u1786\u17d2\u1798\u17b6\u17d4\u200b\u1781\u17d2\u1798\u17c5",
+                 "\u0e1b\u0e35\u200b2026\u200b\u0e19\u0e35\u0e49", "Pac-Man\u200b\u0e43\u0e2b\u0e21\u0e48",
+                 # ... and before a word that starts with a bracket, a quote, a Burmese sign, a price or an emoji.
+                 "\u0e40\u0e21\u0e37\u0e2d\u0e07\u200b(\u0e09\u0e1a\u0e31\u0e1a\u200b\u0e43\u0e2b\u0e21\u0e48)", "\u1796\u17b6\u1780\u17d2\u1799\u200b\u00ab\u1786\u17d2\u1798\u17b6\u00bb",
+                 "\u1000\u103c\u1031\u102c\u1004\u103a\u200b\u104e\u1004\u103a\u1038", "\u0e41\u0e21\u0e27\u200b\u0e3f100", "\U0001f431\u200b\u0e41\u0e21\u0e27"):
+        assert hidden_at(text) is None, (text, hidden_at(text))
     # A joiner after an emoji newer than this Python: it shows, as itself or as a box.
     assert hidden_at("# \U0001faef\u200d\U0001f9d1 \U0001faef\ufe0f") is None
 
@@ -258,24 +302,15 @@ def test_names_stay_apart_on_a_mac():
 
 
 def test_names_that_look_the_same_are_refused():
-    # A Persian joiner, a Mongolian vowel separator and a kanji's selector, each where its alphabet puts one.
-    # And letters drawn as others: a Roman numeral ⅿ, a digraph ǉ.
-    pairs = [("\u062e\u0627\u0646\u0647\u0647\u0627.svg", "\u062e\u0627\u0646\u0647\u200c\u0647\u0627.svg"),
-             ("\u182c\u1820\u1837\u1820.svg", "\u182c\u1820\u1837\u180e\u1820.svg"), ("\u8fbb.svg", "\u8fbb\U000e0100.svg"),
-             ("minivan.svg", "\u217finivan.svg"), ("ljubljana.svg", "\u01c9ubljana.svg")]
+    # Letters drawn as others: a Roman numeral ⅿ, a digraph ǉ, full-width letters. And two kinds of space.
+    pairs = [("minivan.svg", "\u217finivan.svg"), ("ljubljana.svg", "\u01c9ubljana.svg"), ("lamp.svg", "\uff4c\uff41\uff4d\uff50.svg"),
+             ("old car.svg", "old\u3000car.svg")]
     def twins(folder):
         for pair in pairs:
             for name in pair:
                 shutil.copy(folder / "sprites" / "bush.svg", folder / "sprites" / name)
     result = upload(twins)
     assert sum("looks the same as" in m for m in result[1]) == len(pairs), "\n".join(result[1])
-    # Elsewhere, joiners and selectors could carry hidden text: in a run, after a plain letter, or after a space.
-    for name in ("hid" + "\u200c\u200d" * 3 + "den.svg", "bu\u200dsh.svg", "\u8fbb\ufe0f\ufe0f.svg", "\u732b \ufe0f.svg"):
-        assert "where no letter or emoji needs one" in name_problem(name), name
-    # Emoji keep theirs: a keycap, a flag joined after its selector, a family, a skin tone.
-    for name in ("1\ufe0f\u20e3.svg", "\U0001f3f3\ufe0f\u200d\U0001f308.svg", "\U0001f468\u200d\U0001f469\u200d\U0001f467.svg",
-                 "\U0001f469\U0001f3fd\u200d\U0001f4bb.svg"):
-        assert name_problem(name) is None, name
 
 
 def test_nothing_may_look_like_the_theme_json_the_shop_writes():
@@ -298,6 +333,9 @@ def test_each_mix_is_drawn_with_its_largest_pick_in_every_cell():
     # A mix of one sprite is drawn as written: it is already in every cell.
     assert drawn["terrain"] == {"wall": "flipped", "floor": [{"sprite": "small", "count": 2}, {"sprite": "small", "weight": 1}]}, drawn
     assert drawn["collectibles"] == {"pellet": "big", "bonus": {"sprite": "big"}}, drawn
+    # A pick counted 0 is dealt to no cell, so it is not the largest of anything.
+    off = json.dumps({"terrain": {"wall": [{"sprite": "big", "count": 0}, "small"], "floor": [{"sprite": "big", "count": 0}, "small", "loud"]}, "collectibles": {}})
+    assert json.loads(largest_cells(off, sizes))["terrain"] == {"wall": [{"sprite": "big", "count": 0}, "small"], "floor": "small"}
     # Drawings in files are carried once whatever is dealt, so a theme of them is not drawn again.
     assert largest_cells(COMPILED, {}) == json.dumps(json.loads(COMPILED)), "zombie-town's mixes are all files"
 

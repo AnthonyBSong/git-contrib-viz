@@ -55,7 +55,7 @@ Two knobs, both available to the Action and the CLI:
 Leave `formation` empty and each theme picks its own default: Pac-Man brings the
 ghosts, the built-in dogs send one dog, and the dogs example sends all four,
 each to its own patch. In every formation a loop shorter than 25 steps (two
-seconds) is slowed down, so that a quiet year does not flicker.
+seconds at the usual speed) is slowed down, so that a quiet year does not flicker.
 
 ## Usage Guide
 

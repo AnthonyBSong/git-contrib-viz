@@ -46,7 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from gitviz.compiler.checker import ID_PATTERN, INVISIBLE, LONGEST_NAME, UNSEEN, called, hidden_at  # noqa: E402
+from gitviz.compiler.checker import ID_PATTERN, LONGEST_NAME, called, folded, shows_nothing  # noqa: E402
 from gitviz.compiler.main import OUTPUT_NAME, compile_script, printable  # noqa: E402
 
 SCRIPT_NAME = "theme.py"
@@ -188,7 +188,7 @@ def lift(folder):
 
 def shown(name):
     """The name as a message prints it, with what does not show spelled out, like \\u3164."""
-    return "".join(c.encode("unicode_escape").decode() if c in INVISIBLE | UNSEEN else c for c in printable(name))
+    return "".join(c.encode("unicode_escape").decode() if shows_nothing(c) else c for c in printable(name))
 
 
 def name_problem(entry):
@@ -197,18 +197,18 @@ def name_problem(entry):
     A name has to show as it is, and has to be one a Mac, a Windows computer and Linux can make, since people download
     the theme onto all three and GitHub runs the Action on Linux.
     """
+    # No joiner, selector or zero-width space either, though some emoji and some Persian, Thai or Indic words are typed
+    # with one: where one is needed and where it hides text is a long rule, and a name can be another name.
+    hidden = next((character for character in entry if shows_nothing(character)), None)
+    if hidden:
+        return (f"the name holds {called(hidden)}, which does not show, or changes how the name around it shows. A name may "
+                f"hold only characters that show, which leaves out some emoji, and words typed with a joiner or a "
+                f"zero-width space")
     for character in entry:
-        # Unknown to this Python, and so most likely to an older Mac. The joiners and selectors are known here anyway.
-        if unicodedata.category(character) == "Cn" and character not in UNSEEN:
+        if unicodedata.category(character) == "Cn":  # unknown to this Python, and so most likely to an older Mac
             return (f"the name holds U+{ord(character):04X}, a character newer than this shop knows, which an older computer "
                     f"cannot put in a name (a new emoji, perhaps)")
-    index = hidden_at(entry)  # England's, Scotland's and Wales's flags hold letters that show nothing, and show whole
-    hidden = None if index is None else entry[index]
-    if hidden in UNSEEN:
-        return f"the name holds {called(hidden)} where no letter or emoji needs one, so it could hide text in the name"
-    if hidden:
-        return f"the name holds {called(hidden)}, which does not show, or changes how a terminal or a list of files shows the name"
-    bare = "".join(character for character in entry if character not in UNSEEN and not character.isspace())
+    bare = "".join(character for character in entry if not character.isspace())
     if bare in ("", ".", "..") or (bare.startswith(".") and not entry.startswith(".")):  # "\u3000.svg" too
         return "the name shows as nothing"
     if bare.casefold() in (".git", "git~1"):  # git refuses these, and git~1 too, which Windows can read as .git
@@ -235,7 +235,7 @@ def look_at_files(folder):
     about each file.
     """
     wrong, removed, seen, kept, drawings, total, script, scripts_below = [], 0, 0, 0, 0, 0, False, []
-    folded = {OUTPUT_NAME: OUTPUT_NAME}  # each name as it looks, and the name it was first seen as: theme.json is written
+    first = {folded(OUTPUT_NAME): OUTPUT_NAME}  # each name as it looks, and the name first seen so: theme.json is written
 
     def unreadable(error):
         """A folder that cannot be read even now cannot be checked: os.walk would pass over it without a word."""
@@ -277,9 +277,7 @@ def look_at_files(folder):
                 if entry in folders:  # not gone into: the upload is refused anyway
                     folders.remove(entry)
                 continue
-            looks = "".join(" " if character.isspace() else character for character in name if character not in UNSEEN)
-            # NFKC as well: a Roman numeral ⅿ or a digraph ǉ is drawn as the letters it stands for.
-            twin = folded.setdefault(unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", looks).casefold()), name)
+            twin = first.setdefault(folded(name), name)
             if twin == OUTPUT_NAME:
                 wrong.append(f"{shown(name)}: looks the same as {OUTPUT_NAME}, which the shop writes there: rename it, and "
                              f"its file= in {SCRIPT_NAME}")
@@ -438,7 +436,8 @@ def largest_cells(text, sizes):
         mix = table.get(key)
         if not isinstance(mix, list):  # one sprite: drawn as written
             continue
-        names = [pick if isinstance(pick, str) else pick["sprite"] for pick in mix]
+        # A pick counted 0 is dealt to no cell.
+        names = [pick if isinstance(pick, str) else pick["sprite"] for pick in mix if isinstance(pick, str) or pick.get("count") != 0]
         largest = max(names, key=lambda name: sizes.get(name, 0), default=None)
         if len(set(names)) > 1 and sizes.get(largest, 0) > 0:  # a file's drawing is carried once, whichever cells get it
             table[key] = largest

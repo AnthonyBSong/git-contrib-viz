@@ -142,26 +142,20 @@ The step:
    files, a drawing over 4 MB, more than 500 drawings, more than 8 MB of
    drawings in all, or more than 2,000 files and folders. A name has to be one
    that a Mac, a Windows computer and Linux can all make, and that shows as it
-   is: no control characters, nothing that does not show (a zero-width space, a
-   right-to-left mark, a hair space, a private-use character, letters hidden in
-   a flag; the flags of England, Scotland and Wales are fine, and so is a
-   joiner or selector where the character that uses it needs it: a joiner
-   after a letter of Persian, Arabic, Syriac, NKo, Mongolian, Sinhala or
-   another alphabet whose letters join (marks on the letter may come between),
-   after or before a virama on a letter, or after an emoji; an emoji selector
-   after an emoji, a kanji's selector after a kanji, a Mongolian one after a
-   Mongolian letter; a zero-width space between two words, one of them Thai,
-   Lao, Khmer or Burmese, where those keyboards type it; anywhere else, or in a
-   run, it could carry hidden text. Each kanji or emoji can still carry one
-   selector, which only Unicode's list of registered sequences could tell from
-   a real one), nothing that shows as nothing (only spaces), no character newer
-   than the shop's Python knows,
+   is: no control characters and nothing that does not show (a zero-width
+   space, a joiner, a selector, a right-to-left mark, a hair space, a
+   private-use character, the letters hidden in a flag). That leaves out the
+   emoji made with a joiner or a selector, the flags of England, Scotland and
+   Wales, and words typed with a joiner or a zero-width space, as in Persian
+   or Thai: where such a character is needed and where it hides text is a long
+   rule, and a file can have another name. Nothing that shows as nothing (only
+   spaces), no character newer than the shop's Python knows,
    none of `< > : " | ? * \`, no space at the start, no dot or space at the end, not a name Windows
    keeps for itself like `aux` or `con`, at most 255 bytes, at most 200
    characters counted from the top folder, and no two names that differ only in
-   capitals, accents, a kind of space or a character that does not show,
-   which a Mac or Windows computer takes for one name, or in a letter drawn
-   as others, like the Roman numeral `ⅿ`. Nothing may look like `theme.json`,
+   capitals, accents or a kind of space, which a Mac or Windows computer takes
+   for one name or which look like one, or in a letter drawn as others, like
+   the Roman numeral `ⅿ`. Nothing may look like `theme.json`,
    which the shop writes. (Letters from two alphabets that look alike, as
    in Latin `bush.svg` and Cyrillic `buѕһ.svg`, are two names.) A `.git` folder
    is refused too, at any depth, and any name git cannot keep, like `.GIT`. So
@@ -170,8 +164,19 @@ The step:
    says how to see it. A licence or notes go in a comment at the top of `theme.py`.
 3. **Compiles `theme.py`** into `theme.json`, as `./gitvizc` does. The script
    is read, never run, and may not hold a character that turns text round
-   or moves it in a terminal, or that shows nothing where nothing needs it,
-   by the rule for names above (a tab is fine). A sprite's file has to be named as it is spelled on disk,
+   or moves it in a terminal, or that shows nothing where nothing needs it (a
+   tab is fine). Unlike a file's name, the script's text can hold a joiner or
+   selector right where the letter or emoji that uses it needs it: a joiner
+   after a letter of Persian, Arabic, Syriac, NKo, Mongolian, Sinhala or
+   another alphabet whose letters join (marks on the letter may come between),
+   after or before a virama on a letter, or after an emoji; an emoji selector
+   after an emoji, a kanji's selector after a kanji, a Mongolian one after a
+   Mongolian letter; a zero-width space between two characters that show, one
+   of them Thai, Lao, Khmer or Burmese, whose keyboards type it between words.
+   The flags of England, Scotland and Wales are fine too. Anywhere else, or in
+   a run, such a character could carry hidden text. (Each kanji or emoji can
+   still carry one selector, which only Unicode's list of registered sequences
+   could tell from a real one.) A sprite's file has to be named as it is spelled on disk,
    capitals and accents included, since GitHub runs the Action on Linux, and
    from the theme folder down, without `..`.
 4. **Draws the theme** in each formation from a copy of the folder, with the

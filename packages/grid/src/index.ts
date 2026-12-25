@@ -215,7 +215,7 @@ export function placeWalls(grid: TraversalGrid, routes: PathStep[][]): Traversal
 
 /** How many ways of dropping the figures are tried. The best is kept. */
 const SPLIT_TRIES = 20;
-/** The fewest steps a loop has, about two seconds, so that a quiet year does not flicker. */
+/** The fewest steps a loop that moves has, two seconds at the usual 0.08 s a step, so that a quiet year does not flicker. */
 export const SHORTEST_LOOP = 25;
 
 /**
@@ -254,8 +254,9 @@ export function splitRoutes(grid: TraversalGrid, count: number): PathStep[][] {
   if (food.length === 0) return []; // nothing to eat: no figure is drawn, as when one walks alone
 
   // The starts are spread out: one in each run of the cells, taken left to right. From the contributions first. When
-  // that leaves a figure standing on the only one it has, never moving, from beside them too, then from any open cell.
-  // Beside them, when there are fewer such cells than figures, a figure starts on each, and the others anywhere else.
+  // that leaves a figure standing on the only one it has, never moving, from beside them too, then from any open cell,
+  // then from the open cells with no contribution on them. When a pass has fewer cells than there are figures, a
+  // figure starts on each, and the others anywhere else.
   const spread = (from: [number, number][], m: number, random: () => number): [number, number][] =>
     Array.from({ length: m }, (_, j) => {
       const first = Math.floor((j * from.length) / m);
@@ -266,11 +267,12 @@ export function splitRoutes(grid: TraversalGrid, count: number): PathStep[][] {
     const next = cells[c + dc]?.[r + dr];
     return next !== undefined && isFood(next);
   }));
+  const empty = open.filter(([c, r]) => !isFood(cells[c][r]));
   const k = Math.min(count, open.length);
   let best: PathStep[][] = [];
   const longest = (routes: PathStep[][]): number => Math.max(...routes.map((route) => route.length));
   const still = (routes: PathStep[][]): number => routes.filter((route) => route.length === 1).length;
-  for (const pool of [food.length < k ? [] : food, beside, open]) {
+  for (const pool of [food.length < k ? [] : food, beside, open, empty]) {
     if (pool.length === 0 || (best.length > 0 && still(best) === 0)) continue;
     const rest = open.filter((cell) => !pool.includes(cell));
     const random = seededRandom(pool.length);

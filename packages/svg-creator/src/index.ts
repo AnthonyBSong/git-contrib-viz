@@ -6,7 +6,7 @@
  * sprite, positions it, and animates it along the path. That split is what lets a
  * new skin be a manifest rather than a code change.
  *
- * Animation is SMIL with `calcMode="discrete"`, one keyframe per path step, so a
+ * Animation is SMIL with `calcMode="discrete"`, one keyframe per step, so a
  * figure snaps cell to cell the way an arcade sprite does. Every figure shares one
  * `keyTimes` list and one duration, which is what keeps a train in lockstep.
  */
@@ -259,7 +259,7 @@ interface FigureContext {
   step: number;
   padding: number;
   cellSize: number;
-  /** Per path step: is a bonus effect active? */
+  /** Per step: is a bonus effect active? */
   boosted: boolean[];
   /** While boosted, a figure drawn with a key here is drawn with its value instead. */
   swap: Record<string, string>;

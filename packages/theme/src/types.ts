@@ -113,7 +113,7 @@ export interface LayoutSpec {
   cellGap?: number;
   /** Border around the grid. */
   padding?: number;
-  /** Seconds each path step takes. */
+  /** Seconds each step of the animation takes. A loop shorter than 25 steps shows each cell of the route for several. */
   stepDuration?: number;
 }
 
@@ -154,7 +154,7 @@ export interface CollectiblesSpec {
 }
 
 /**
- * What eating the bonus does: for `duration` path steps afterwards, every moving
+ * What eating the bonus does: for `duration` steps of the animation afterwards, every moving
  * figure drawn with a sprite named on the left of `swap` is drawn with the one on
  * the right instead. Pac-Man's ghosts turning blue is `{ "ghost": "ghost_scared" }`.
  * The effect ends when the loop starts again.

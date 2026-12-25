@@ -59,7 +59,7 @@ This page describes the `theme.json` that comes out.
     "cellSize": 14,               // sprite canvas, one grid cell (default 14)
     "cellGap": 2,                 // gap between cells (default 2)
     "padding": 20,                // border around the grid (default 20)
-    "stepDuration": 0.08          // seconds per path step (default 0.08)
+    "stepDuration": 0.08          // seconds per step (default 0.08)
   },
 
   "background": { "dark": "#0d1117", "light": "#ffffff" },
@@ -148,7 +148,7 @@ ghosts turn blue.
     "sprite": "brain",
     "rate": 0.03,
     "effect": {
-      "duration": 25,                       // path steps the effect lasts
+      "duration": 25,                       // steps the effect lasts
       "swap": {                             // drawn as → drawn as, while it lasts
         "zombie":   "zombie_dazed",
         "survivor": "survivor_glowing"
@@ -161,7 +161,9 @@ ghosts turn blue.
 For `duration` steps after each bonus, every moving figure — the leader and the
 followers — that would be drawn with a sprite on the left is drawn with the one on
 the right instead. They all change on the same step, and change back together,
-at the latest when the loop starts again.
+at the latest when the loop starts again. A step is `stepDuration` seconds. A
+loop shorter than 25 steps is slowed down: a figure then stays on each cell of
+its route for several steps, and the effect still counts steps.
 
 `swap` works on sprite names, so a figure with a sprite per direction needs one
 line per direction (`"dog_left": "dog_left_scared"`, `"dog_right": …`). A swapped

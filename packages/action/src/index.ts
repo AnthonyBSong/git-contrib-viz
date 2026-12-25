@@ -42,7 +42,7 @@ async function main(): Promise<void> {
   const counts = summarizeGrid(result.grid);
   core.info(
     `  Grid: ${result.grid.cols} cols × ${result.grid.rows} rows, ` +
-      `${result.steps} path steps, ${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`
+      `${result.steps} steps, ${counts.pellet ?? 0} pellets, ${counts.bonus ?? 0} bonus`
   );
   for (const warning of result.warnings) core.warning(warning);
 

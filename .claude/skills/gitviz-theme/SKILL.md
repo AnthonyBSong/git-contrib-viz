@@ -172,6 +172,7 @@ one on the right. A step lasts `step_duration` seconds, 0.08 unless `layout`
 changes it, so 3 seconds is about 38 steps (seconds / 0.08). Eating another
 bonus while the effect is running starts the count again, so a high `rate`
 with a long effect can leave the figures swapped for most of the animation.
+The effect ends when the loop starts again.
 
 `Figure(...)`: either one sprite for every direction, `Figure("blob")`, or a
 sprite per direction, `Figure(right="dog-right", left="dog-left")`, with
@@ -191,7 +192,9 @@ back over eaten cells to reach the next contribution, and turns around at dead
 ends. In a train the route keeps off where the followers will stand, so no two
 figures meet; where it has no way round them, the followers that would meet
 another are left out. That happens mostly on a small chart or a year with few
-contributions, or with followers close together.
+contributions, or with followers close together. A loop shorter than 25 steps
+is slowed down: a figure then stays on each cell of its route for several
+steps, and an effect still counts steps.
 
 ## Things that go wrong
 
@@ -292,8 +295,10 @@ What to check:
 - A figure with more than one drawing (a sprite per direction, or an effect)
   holds them all, and each has an `<animate attributeName="opacity">` list with
   one value per step: 1 when shown, 0 when hidden. To confirm an effect, find
-  the swapped-in drawing's list: its runs of 1s should be `steps` long and
-  start where a figure eats a bonus (the leader, or in split any figure).
+  the swapped-in drawings' lists: taken together, their 1s should start where
+  a figure eats a bonus (the leader, or in split any figure) and run for
+  `steps` steps. The run is shorter where it reaches the end of the loop, and
+  longer where another bonus is eaten before it ends.
 
 ## Where to look for more
 

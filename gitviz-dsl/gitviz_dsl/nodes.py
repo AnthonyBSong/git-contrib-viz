@@ -106,7 +106,7 @@ class Effect(Node):
     """What changes for a while after a bonus is eaten: by the leader, or in split by any figure."""
 
     def __init__(self, steps, swap):
-        self.steps = steps  # how many path steps it lasts; a step is Layout's step_duration
+        self.steps = steps  # how many steps it lasts; a step is Layout's step_duration
         self.swap = swap  # {"drawn as": "drawn as instead"}, by sprite name
 
 
@@ -156,7 +156,7 @@ class Layout(Node):
         self.cell_size = cell_size
         self.cell_gap = cell_gap
         self.padding = padding  # border around the grid
-        self.step_duration = step_duration  # seconds per path step
+        self.step_duration = step_duration  # seconds per step
 
 
 # ============================================================================
