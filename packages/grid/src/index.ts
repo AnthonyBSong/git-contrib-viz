@@ -255,8 +255,9 @@ export function splitRoutes(grid: TraversalGrid, count: number): PathStep[][] {
 
   // The starts are spread out: one in each run of the cells, taken left to right. From the contributions first. When
   // that leaves a figure standing on the only one it has, never moving, from beside them too, then from any open cell,
-  // then from the open cells with no contribution on them. When a pass has fewer cells than there are figures, a
-  // figure starts on each, and the others anywhere else.
+  // then from the open cells with no contribution on them. The contributions are passed over when there are fewer of
+  // them than figures: a figure on each would never move. When a later pass has fewer cells than there are figures,
+  // a figure starts on each, and the others anywhere else.
   const spread = (from: [number, number][], m: number, random: () => number): [number, number][] =>
     Array.from({ length: m }, (_, j) => {
       const first = Math.floor((j * from.length) / m);
@@ -415,9 +416,10 @@ function sprinkleBonus(cells: Cell[][], cols: number, rows: number, rate: number
   const count = Math.floor(active.length * rate);
   if (count === 0) return;
 
-  // Pick `count` evenly-spaced indices through the active list
+  // Pick `count` evenly-spaced indices through the active list. All of them at rate 1, where rounding would pick
+  // the last one twice.
   for (let i = 0; i < count; i++) {
-    const idx = Math.round(((i + 0.5) / count) * active.length);
+    const idx = count === active.length ? i : Math.round(((i + 0.5) / count) * active.length);
     const [c, r] = active[Math.min(idx, active.length - 1)];
     cells[c][r].cellType = "bonus";
   }

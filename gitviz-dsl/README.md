@@ -86,8 +86,8 @@ replaced are gone from it.
 | Pac-Man | `leader` | `Figure(...)` |
 | the four ghosts | `followers` | a list of any number of `Figure(...)`; `[]` for none |
 
-A sprite name is the first value of a `Sprite(...)` in `sprites`: letters,
-digits, `-` and `_`, starting and ending with a letter or digit. Pac-Man's own sprites are `wall`, `floor`, `dot`, `cherry`,
+A sprite name is the first value of a `Sprite(...)` in `sprites`: the letters
+a to z, digits, `-` and `_`, starting and ending with a letter or digit. Pac-Man's own sprites are `wall`, `floor`, `dot`, `cherry`,
 `pacman` and `ghost`. You can use them, but not give a sprite of yours one of
 those names. `ghost` only works on a figure that gives it a colour:
 `Figure("ghost", vars={"color": "#FF0000"})`.

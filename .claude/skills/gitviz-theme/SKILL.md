@@ -25,7 +25,7 @@ the compiler by its path, for example
    the bonus is eaten; without one, eating the bonus changes nothing.
 2. Make the theme folder: `themes/<id>/theme.py`, with the drawings in
    `themes/<id>/sprites/`. The folder's name is the theme's id, so use
-   lowercase letters, digits and dashes.
+   the lowercase letters a to z, digits and dashes.
 3. Write `theme.py` in the shape below.
 4. Run `gitvizc --check themes/<id>/theme.py`. It prints mistakes as
    `file:line:column error: message`. Fix them and run it again until it prints
@@ -143,7 +143,8 @@ Every argument of `Background` and `Layout` is optional and the values shown are
 the defaults, so `Layout(cell_size=20)` changes only the cell size.
 
 `Sprite(name, ...)` takes exactly one of `file`, `svg`, `mirror`. A name is
-letters, digits, `-` and `_`, starting and ending with a letter or digit.
+the letters a to z, digits, `-` and `_`, starting and ending with a letter or
+digit, whatever language the drawing's file is named in.
 
 | Setting | Meaning |
 | --- | --- |

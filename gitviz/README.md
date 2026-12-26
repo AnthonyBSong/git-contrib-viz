@@ -213,8 +213,8 @@ It exits with:
   own files;
 - `2` when the shop called it wrongly, with Python older than 3.10 or with a
   folder name that is not a theme id. The folder's name becomes the theme's
-  id, so the shop names the folder before running the step: letters, digits,
-  `.`, `-` and `_`, starting with a letter or digit, at most 64 characters,
+  id, so the shop names the folder before running the step: the letters a to z,
+  digits, `.`, `-` and `_`, starting with a letter or digit, at most 64 characters,
   such as `zombie-town`. The folder is left as it was;
 - `3` when the upload could not be checked on this machine (no Node, a full
   disk): try again later, from the upload as it came, since the folder may be

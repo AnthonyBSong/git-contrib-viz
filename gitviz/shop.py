@@ -496,7 +496,7 @@ def main(argv):
     # The name becomes the theme's id, as the compiler reads it. The shop chose it, so the uploader cannot change it.
     name = folder.resolve().name
     if not ID_PATTERN.fullmatch(name) or len(name) > LONGEST_NAME:
-        print(printable(f"shop: the folder is called {name!r}, and its name becomes the theme's id: name it with letters, digits, "
+        print(printable(f"shop: the folder is called {name!r}, and its name becomes the theme's id: name it with the letters a to z, digits, "
                         f"dots, dashes and _, starting with a letter or digit, at most {LONGEST_NAME} characters"), file=sys.stderr)
         return 2
     try:

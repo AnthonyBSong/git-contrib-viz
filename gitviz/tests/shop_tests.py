@@ -220,17 +220,29 @@ def test_a_name_may_hold_only_characters_that_show():
         said = lambda: "\n".join(error.message for error in compile_script(folder / "theme.py")[1])
         shutil.copy(folder / "sprites" / "grass.svg", folder / joined)
         change_script(folder, '"sprites/grass.svg"', f'"{joined}"')
-        assert "has ZERO WIDTH NON-JOINER in its name, which does not show" in said(), said()
+        named = json.dumps(joined.split("/")[1], ensure_ascii=False)
+        assert f"has ZERO WIDTH NON-JOINER in the name {named}, which does not show" in said(), said()
         change_script(folder, f'"{joined}"', f'"{plain}"')
-        assert "has ZERO WIDTH NON-JOINER in its name on disk, which does not show" in said(), said()
+        assert f"has ZERO WIDTH NON-JOINER in the name {named} on disk, which does not show" in said(), said()
         (folder / joined).rename(folder / plain)
         assert said() == "", said()
+        # In a folder's name, the message names the folder.
+        (folder / "spr\u200bites2").mkdir()
+        shutil.copy(folder / "sprites" / "bush.svg", folder / "spr\u200bites2" / "bush.svg")
+        change_script(folder, f'"{plain}"', '"sprites2/bush.svg"')
+        assert 'has ZERO WIDTH SPACE in the name "spr\u200bites2" on disk' in said(), said()
+        change_script(folder, '"sprites2/bush.svg"', f'"{plain}"')
         # Written with a joiner, a kind of space or full-width letters that the name on disk does not have: its spelling.
         for written, on_disk in ((joined, plain), ("sprites/my grass.svg", "sprites/my\u00a0grass.svg"), ("sprites/\uff47\uff52\uff41\uff53\uff53.svg", "sprites/grass.svg")):
             shutil.copy(folder / "sprites" / "bush.svg", folder / on_disk)
             change_script(folder, f'"{plain}"', f'"{written}"')
             assert f"is spelled {json.dumps(on_disk, ensure_ascii=False)} on disk; write it the same way" in said(), (written, said())
             change_script(folder, f'"{written}"', f'"{plain}"')
+        # Two names that look alike, and a third way of writing them: the one a Mac would open is the one meant.
+        for name in ("m2.svg", "m\u00b2.svg"):
+            shutil.copy(folder / "sprites" / "bush.svg", folder / "sprites" / name)
+        change_script(folder, f'"{plain}"', '"sprites/M2.svg"')
+        assert 'is spelled "sprites/m2.svg" on disk' in said(), said()
 
 
 def test_in_text_a_joiner_or_selector_has_to_stand_where_it_is_used():

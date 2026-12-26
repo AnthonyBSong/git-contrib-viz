@@ -73,10 +73,13 @@ test("grid shape and cell counts", () => {
   assert.deepStrictEqual(summarizeGrid(placeWalls(grid, [grid.path])), { pellet: 203, floor: 65, wall: 91, bonus: 5 });
 });
 
-test("a bonus rate of 0 leaves every active day a pellet", () => {
+test("a bonus rate of 0 leaves every active day a pellet, and a rate of 1 makes every one a bonus", () => {
   const counts = summarizeGrid(buildGrid(fixture(), { bonusRate: 0 }));
   assert.strictEqual(counts.bonus, undefined);
   assert.strictEqual(counts.pellet, 208);
+  const all = summarizeGrid(buildGrid(fixture(), { bonusRate: 1 }));
+  assert.strictEqual(all.pellet, undefined);
+  assert.strictEqual(all.bonus, 208);
 });
 
 test("omitting options behaves like a theme with no bonus item", () => {

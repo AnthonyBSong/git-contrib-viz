@@ -105,7 +105,7 @@ class Checker:
     def __init__(self, theme, theme_dir, base):
         self.theme = theme
         self.folder_name = Path(theme_dir).name
-        self.listings = {}  # what os.listdir found in each folder a sprite's file is in
+        self.listings = {}  # each folder a sprite's file is in: the names os.listdir found, and each one folded
         self.theme_dir = Path(theme_dir).resolve()
         self.base = base
         self.base_sprites = list(base["sprites"]) if base else []
@@ -128,13 +128,13 @@ class Checker:
         theme = self.theme
 
         if not ID_PATTERN.fullmatch(self.folder_name) or len(self.folder_name) > LONGEST_NAME:
-            self.error(theme, None, f"the theme folder is called {show(self.folder_name)}, and its name is the theme's id; rename it to a short name like \"zombie-town\" (letters, digits, dots and dashes, at most {LONGEST_NAME} characters)")
+            self.error(theme, None, f"the theme folder is called {show(self.folder_name)}, and its name is the theme's id; rename it to a short name like \"zombie-town\" (the letters a to z, digits, dots, dashes and _, at most {LONGEST_NAME} characters)")
         for setting in ("name", "description", "author", "homepage"):
             value = getattr(theme, setting)
             if value is not None and not (is_text(value) and value.strip().strip("\ufeff").strip()):
                 self.error(theme, setting, f"{setting} must be text (got {show(value)})")
             # Printed in logs and lists of themes: no character that shows nothing there, but where an alphabet or an
-            # emoji needs one, as in a file's name. A description may run over lines.
+            # emoji needs one. (A file's name may hold none.) A description may run over lines.
             index = hidden_at(value.replace("\n", " ").replace("\t", " ") if setting == "description" else value) if is_text(value) else None
             hidden = None if index is None else value[index]
             if setting == "name" and hidden and unicodedata.category(hidden) in ("Cc", "Cs"):
@@ -199,7 +199,7 @@ class Checker:
                 self.names_known = False
             elif not (is_text(sprite.name) and NAME_PATTERN.fullmatch(sprite.name) and len(sprite.name) <= LONGEST_NAME):
                 self.error(sprite, "name",
-                    f'a sprite\'s name must be a short name like "zombie-left": letters, digits, - and _, '
+                    f'a sprite\'s name must be a short name like "zombie-left": the letters a to z, digits, - and _, '
                     f"starting and ending with a letter or digit, at most {LONGEST_NAME} characters (got {show(sprite.name)})")
                 self.names_known = False
             elif sprite.name in self.own_sprites:
@@ -276,11 +276,13 @@ class Checker:
             self.error(sprite, "file", f"{where}: file {show(sprite.file)} is outside the theme folder")
             return
         spelled = self.spelled_on_disk(sprite.file)
-        # A file's name may hold only what shows: the name on disk where it is written another way, or else as written.
-        unseen = next((character for character in spelled or sprite.file if shows_nothing(character)), None)
-        if unseen:
-            self.error(sprite, "file", f"{where}: file {show(sprite.file)} has {called(unseen)} in its name{' on disk' if spelled else ''}, which does not show, and a file's name may hold only characters that show: rename the file, and write its new name here")
-            return
+        # A file's name, and a folder's, may hold only what shows: the name on disk where it is written another way, or
+        # else as written.
+        for part in (spelled or sprite.file).split("/"):
+            unseen = next((character for character in part if shows_nothing(character)), None)
+            if unseen:
+                self.error(sprite, "file", f"{where}: file {show(sprite.file)} has {called(unseen)} in the name {show(part)}{' on disk' if spelled else ''}, which does not show, and a name may hold only characters that show: rename it, and write its new name here")
+                return
         written = "/".join(Path(os.path.normpath(sprite.file)).parts)
         if spelled and unicodedata.normalize("NFC", spelled) == unicodedata.normalize("NFC", written):
             # A folder's name can be typed another way too: each part that is, by its path from the theme folder, as
@@ -290,7 +292,7 @@ class Checker:
             each = "each" if len(typed) > 1 else "it"
             if all(c.isprintable() for c in written + spelled):  # printed as they are
                 # A name nothing in the folder has, as a Mac compares names: mv would move the drawing into such a folder.
-                taken = {folded(name) for name in os.listdir(self.theme_dir)}
+                taken = set(self.listings[self.theme_dir].values())
                 aside = "_renaming"
                 while folded(aside) in taken:
                     aside += "_"
@@ -316,12 +318,16 @@ class Checker:
             if part != "..":
                 if current not in self.listings:
                     try:
-                        self.listings[current] = os.listdir(current)
+                        self.listings[current] = {name: folded(name) for name in os.listdir(current)}
                     except OSError:
-                        self.listings[current] = []
+                        self.listings[current] = {}
                 names = self.listings[current]
                 if part not in names:
-                    alike = [name for name in names if folded(name) == folded(part)]
+                    wanted = folded(part)
+                    alike = [name for name in names if names[name] == wanted]
+                    if len(alike) > 1:  # names that look alike: the one a Mac or Windows disk takes for the written name
+                        same = unicodedata.normalize("NFC", part).casefold()
+                        alike = [name for name in alike if unicodedata.normalize("NFC", name).casefold() == same]
                     if len(alike) != 1:
                         return None
                     part, differs = alike[0], True
