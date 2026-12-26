@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests the shop's upload step: python3 gitviz/tests/shop_tests.py (also run by npm test).
+"""Tests the shop's upload step: python3 gitviz/tests/upload_tests.py (also run by npm test).
 
 Each test uploads a copy of the zombie-town example, changed in one way, and
 checks whether the upload is accepted and what is left in the folder. The
@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from gitviz.compiler.main import compile_script  # noqa: E402
 from gitviz.compiler.checker import called, hidden_at  # noqa: E402
-from gitviz.shop import accept, largest_cells, name_problem, one_way  # noqa: E402
+from gitviz.upload import accept, largest_cells, name_problem, one_way  # noqa: E402
 
 EXAMPLE = ROOT / "gitviz-dsl" / "examples" / "zombie-town"
 COMPILED = (EXAMPLE / "theme.json").read_text(encoding="utf-8")
@@ -50,7 +50,7 @@ def upload(change=None, name="zombie-town"):
 
 def run_shop(folder, path, cwd=None):
     """Runs the upload step as the shop does, with PATH set to path. Returns its exit code and what it printed."""
-    command = [sys.executable, "-B", str(ROOT / "gitviz" / "shop.py"), str(folder)]
+    command = [sys.executable, "-B", str(ROOT / "gitviz" / "upload.py"), str(folder)]
     run = subprocess.run(command, env={"PATH": path, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True, cwd=cwd)
     return run.returncode, run.stdout + run.stderr
 

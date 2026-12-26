@@ -16,7 +16,7 @@ gitviz/
 │  └─ main.py        - the driver behind ./gitvizc
 ├─ lib/
 │  └─ pacman/        - Pac-Man as a theme script: what every theme starts from
-├─ shop.py           - the shop's upload step: check, compile, draw
+├─ upload.py         - the shop's upload step: check, compile, draw
 └─ tests/            - one script per case, with its expected output beside it
 ```
 
@@ -123,7 +123,7 @@ names. People download it and use it at once, so the shop compiles the script
 when it is uploaded:
 
 ```bash
-python3 gitviz/shop.py uploads/zombie-town   # prints "accepted: theme.json written" or "refused"
+python3 gitviz/upload.py uploads/zombie-town   # prints "accepted: theme.json written" or "refused"
 ```
 
 The step:
@@ -255,7 +255,7 @@ site.
 ```bash
 python3 gitviz/tests/run_tests.py            # also run by npm test
 python3 gitviz/tests/run_tests.py --update   # rewrite the expected outputs
-python3 gitviz/tests/shop_tests.py           # the upload step; also run by npm test
+python3 gitviz/tests/upload_tests.py           # the upload step; also run by npm test
 ```
 
 Each test is a theme script with the output it should produce saved beside it.

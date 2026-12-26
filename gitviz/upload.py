@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The shop's upload step: python3 gitviz/shop.py path/to/uploaded-folder
+"""The shop's upload step: python3 gitviz/upload.py path/to/uploaded-folder
 
 An upload is a theme script, theme.py, and the SVG drawings it names. This step
 turns it into a theme folder that anyone can download and use at once:
@@ -483,7 +483,7 @@ def made_up_calendar(kind="mixed"):
 
 def main(argv):
     if len(argv) != 1 or argv[0].startswith("-"):
-        print("usage: python3 gitviz/shop.py path/to/uploaded-folder", file=sys.stderr)
+        print("usage: python3 gitviz/upload.py path/to/uploaded-folder", file=sys.stderr)
         return 2
     # A file name may hold characters the terminal cannot show; print them as \x.. instead of failing.
     sys.stdout.reconfigure(errors="backslashreplace")
