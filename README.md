@@ -2,7 +2,6 @@
 [![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/AnthonyBSong/git-contrib-viz/main.yml?label=action&style=flat-square)](https://github.com/AnthonyBSong/git-contrib-viz/actions/)
 [![GitHub release](https://img.shields.io/github/release/AnthonyBSong/git-contrib-viz.svg?style=flat-square)](https://github.com/AnthonyBSong/git-contrib-viz/releases/latest)
 [![GitHub marketplace](https://img.shields.io/badge/marketplace-git--contrib--viz-blue?logo=github&style=flat-square)](https://github.com/marketplace/actions/git-contrib-viz)
-![type definitions](https://img.shields.io/npm/types/typescript?style=flat-square)
 
 ![Pac-Man contributions](https://raw.githubusercontent.com/AnthonyBSong/git-contrib-viz/output/pacman.svg)
 
