@@ -26349,6 +26349,7 @@ function walk(cells, cols, rows, startC, startR, mine, trail = 0, offsets = []) 
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.createSvg = createSvg;
+const crypto_1 = __nccwpck_require__(6982);
 const grid_1 = __nccwpck_require__(2586);
 const theme_1 = __nccwpck_require__(8235);
 /** Rotation applied to a figure that faces its heading. Sprites face right at 0°. */
@@ -26445,11 +26446,14 @@ function createSvg(grid, theme, options = {}) {
         const mix = mixes[type];
         if (!mix)
             continue;
-        const cells = map.cells.flat().filter((cell) => cell.cellType === type);
+        // With floorUnderItems the floor runs under what is eaten too, so the whole way is one road.
+        const eaten = type === "pellet" || type === "bonus";
+        const under = (cell) => type === "floor" && theme.terrain.floorUnderItems && (cell.cellType === "pellet" || cell.cellType === "bonus");
+        const cells = map.cells.flat().filter((cell) => cell.cellType === type || under(cell));
         const names = dealSprites(mix, cells.length);
         cells.forEach((cell, i) => {
             // A collectible disappears the moment the figure that eats it arrives.
-            const arrival = eatTime.get(`${cell.col},${cell.row}`);
+            const arrival = eaten ? eatTime.get(`${cell.col},${cell.row}`) : undefined;
             let eatAnim = "";
             if (arrival !== undefined) {
                 const t0 = Math.min(Math.max(tiny, arrival / Math.max(1, n - 1)), 1 - 2 * tiny); // below t1, or a browser drops the fade
@@ -26487,6 +26491,34 @@ function createSvg(grid, theme, options = {}) {
     for (const mix of Object.values(mixes))
         for (const variant of mix ?? [])
             sprite(variant.sprite);
+    // ── Darkness, and the lights that shine through it ──
+    // Two charts on one page must not share ids, and these differ from one calendar to the next.
+    const lightId = `light-${(0, crypto_1.createHash)("sha256").update(JSON.stringify([theme.id, theme.darkness, figures.map((figure) => figure.light), routes])).digest("hex").slice(0, 8)}`;
+    const lights = figures.flatMap((figure, i) => (figure.light ? [renderLight(figure.light, routes[i], context, `${lightId}-${i}`, i)] : []));
+    let lighting = "";
+    if (lights.length > 0) {
+        lighting += counted(`
+
+  <defs>${lights.map((light) => light.defs).join("")}
+    <clipPath id="${lightId}-chart"><rect width="${width}" height="${height}" rx="6"/></clipPath>
+  </defs>`);
+    }
+    if (theme.darkness) {
+        lighting += counted(`
+
+  <!-- Darkness (the lights shine through) -->
+  <mask id="${lightId}" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}">
+    <rect width="${width}" height="${height}" fill="#fff"/>${lights.map((light) => light.hole).join("")}
+  </mask>
+  <rect width="${width}" height="${height}" fill="${theme.darkness.color}" opacity="${theme.darkness.amount}" rx="6" mask="url(#${lightId})"/>`);
+    }
+    if (lights.length > 0) {
+        lighting += counted(`
+
+  <!-- Lights -->
+  <g clip-path="url(#${lightId}-chart)">${lights.map((light) => light.glow).join("")}
+  </g>`);
+    }
     const defs = counted(collectDefs(theme, used));
     const content = `  <title>${escapeText(title)}</title>
   <rect width="${width}" height="${height}" fill="${bg}" rx="6"/>
@@ -26504,7 +26536,7 @@ ${defs}
   ${followers.join("\n")}
 
   <!-- Leader -->
-  ${leader}
+  ${leader}${lighting}
 </svg>`;
     // Artwork may write its references as xlink:href, which only reads as XML when the prefix is declared.
     const xlink = content.includes("xlink:href") ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : "";
@@ -26546,6 +26578,60 @@ function dealSprites(mix, total) {
     }
     // More counted sprites than cells: the ones that do not fit are left out.
     return names.slice(0, total);
+}
+/** How bright a light is at its middle, as a share: what it clears out of the darkness, and how much of its colour it lays on. */
+const LIGHT_CLEARS = 0.95;
+const LIGHT_TINTS = 0.3;
+/** A figure with a light has a little glow round itself, this many cells out, so that it is seen. */
+const LIGHT_NEAR = 0.9;
+/** A light that flickers dims on about one step in seven. */
+const FLICKER_CHANCE = 0.15;
+/**
+ * Draws the light a figure carries, twice: `hole` is what it clears out of the darkness (black, inside the mask), and
+ * `glow` is its colour laid over what it falls on. Both go with the figure step by step, and the beam points the way
+ * the figure is going on that step, whichever way its drawing faces: a beam from the middle of the figure's cell, and
+ * a little glow round the figure.
+ */
+function renderLight(light, route, context, id, seed) {
+    const { keyTimes, totalDuration, step, padding, cellSize } = context;
+    const round = (value) => Math.round(value * 100) / 100;
+    const middle = cellSize / 2;
+    const reach = round(light.reach * step);
+    const near = round(LIGHT_NEAR * step);
+    const half = (light.spread / 2) * (Math.PI / 180);
+    const [x, up, down] = [round(middle + reach * Math.cos(half)), round(middle - reach * Math.sin(half)), round(middle + reach * Math.sin(half))];
+    // Brightest at the figure, fading to nothing at the end of its reach.
+    const gradient = (name, radius, colour, strength) => `
+    <radialGradient id="${id}-${name}" gradientUnits="userSpaceOnUse" cx="${middle}" cy="${middle}" r="${radius}">
+      <stop offset="0" stop-color="${colour}" stop-opacity="${strength}"/>
+      <stop offset="0.6" stop-color="${colour}" stop-opacity="${round(strength * 0.7)}"/>
+      <stop offset="1" stop-color="${colour}" stop-opacity="0"/>
+    </radialGradient>`;
+    const defs = gradient("hole-beam", reach, "#000", LIGHT_CLEARS) + gradient("hole-near", near, "#000", LIGHT_CLEARS) +
+        gradient("glow-beam", reach, light.color, LIGHT_TINTS) + gradient("glow-near", near, light.color, LIGHT_TINTS);
+    const timing = `keyTimes="${keyTimes}" dur="${totalDuration}s" repeatCount="indefinite" calcMode="discrete"`;
+    const random = (0, grid_1.seededRandom)(100 + seed);
+    const flicker = light.flicker > 0
+        ? `<animate attributeName="opacity" values="${route.map(() => (random() < FLICKER_CHANCE ? round(1 - light.flicker * random()) : 1)).join(";")}" ${timing}/>`
+        : "";
+    const translate = route.map((at) => `${padding + at.col * step},${padding + at.row * step}`).join(";");
+    const rotate = route.map((at) => `${DIR_ANGLE[at.direction]},${middle},${middle}`).join(";");
+    // A beam so wide that the two ends of its arc meet is a glow all round.
+    const allRound = light.spread >= 360 || (light.spread > 180 && up === down);
+    const drawn = (kind) => {
+        const beam = allRound
+            ? `<circle cx="${middle}" cy="${middle}" r="${reach}" fill="url(#${id}-${kind}-beam)"/>`
+            : `<path d="M${middle} ${middle}L${x} ${up}A${reach} ${reach} 0 ${light.spread > 180 ? 1 : 0} 1 ${x} ${down}Z" fill="url(#${id}-${kind}-beam)"/>`;
+        return `
+    <g>
+      <animateTransform attributeName="transform" type="translate" values="${translate}" ${timing}/>
+      <g>
+        <animateTransform attributeName="transform" type="rotate" values="${rotate}" ${timing}/>
+        <g>${flicker}${beam}<circle cx="${middle}" cy="${middle}" r="${near}" fill="url(#${id}-${kind}-near)"/></g>
+      </g>
+    </g>`;
+    };
+    return { defs, hole: drawn("hole"), glow: drawn("glow") };
 }
 /** Draws one figure and animates it along its route, one step per keyframe. */
 function renderFigure(figure, route, context) {
@@ -26950,6 +27036,14 @@ exports.DEFAULT_BACKGROUND = {
     light: "#ffffff",
 };
 const DEFAULT_FOLLOWER_SPACING = 4;
+/** A torch: a narrow warm beam, steady. */
+const DEFAULT_LIGHT = { reach: 3, spread: 45, color: "#ffe9a8", flicker: 0 };
+/** What each time of day lays over the chart: by day nothing, at dusk a dim purple, at night a deep blue that leaves the chart readable. */
+const TIME_OF_DAY = {
+    day: { color: "#000000", darkness: 0 },
+    dusk: { color: "#2a1a3f", darkness: 0.35 },
+    night: { color: "#0a1a55", darkness: 0.6 },
+};
 /** A theme's id is written into every id of its artwork, so it is kept short. */
 const LONGEST_ID = 64;
 /** The name is one line: a title, and what --list-themes shows. */
@@ -27116,10 +27210,27 @@ function resolveTheme(manifest, options) {
             bonus.effect = { duration: effect.duration, swap: Object.assign(Object.create(null), effect.swap) };
         }
     }
+    const underItems = manifest.terrain?.floorUnderItems === undefined ? false : manifest.terrain.floorUnderItems;
+    if (typeof underItems !== "boolean")
+        fail(`terrain.floorUnderItems must be true or false (got ${quote(underItems)})`);
     const terrain = {
         wall: manifest.terrain?.wall === undefined ? undefined : resolveMix(manifest.terrain.wall, "terrain.wall"),
         floor: manifest.terrain?.floor === undefined ? undefined : resolveMix(manifest.terrain.floor, "terrain.floor"),
+        floorUnderItems: underItems,
     };
+    let darkness;
+    if (manifest.environment !== undefined) {
+        const given = manifest.environment;
+        if (!given || typeof given !== "object" || Array.isArray(given))
+            fail(`"environment" must be like { "time": "night" }`);
+        const time = given.time === undefined ? "day" : given.time;
+        if (!types_1.TIMES.includes(time))
+            fail(`environment.time must be one of ${types_1.TIMES.map((name) => `"${name}"`).join(", ")} (got ${quote(time)})`);
+        const amount = share(given.darkness, TIME_OF_DAY[time].darkness, "environment.darkness", fail);
+        const color = colour(given.color, TIME_OF_DAY[time].color, "environment.color", fail); // checked by day too
+        if (amount > 0)
+            darkness = { color, amount };
+    }
     if (!manifest.figures?.leader)
         fail(`"figures.leader" is required`);
     const spacing = positive(manifest.figures.followerSpacing, DEFAULT_FOLLOWER_SPACING, "figures.followerSpacing", fail);
@@ -27189,6 +27300,7 @@ function resolveTheme(manifest, options) {
         leader,
         followers,
         defaultFormation,
+        darkness,
     };
 }
 /** A value from theme.json as a message quotes it: written as JSON, and shortened. */
@@ -27278,6 +27390,21 @@ function resolveFigure(spec, field, fallbackId, defaultOffset, requireSprite, fa
         if (problem)
             fail(`${field}.vars.${(0, svg_asset_1.truncate)(key)} ${problem}`);
     }
+    let light;
+    if (spec.light !== undefined) {
+        const given = spec.light;
+        if (!given || typeof given !== "object" || Array.isArray(given))
+            fail(`${field}.light must be like { "reach": 3, "spread": 45 }`);
+        const spread = given.spread === undefined ? DEFAULT_LIGHT.spread : given.spread;
+        if (typeof spread !== "number" || !(spread > 0 && spread <= 360))
+            fail(`${field}.light.spread is in degrees: a number above 0, 360 at most (got ${quote(spread)})`);
+        light = {
+            reach: positive(given.reach, DEFAULT_LIGHT.reach, `${field}.light.reach`, fail),
+            spread,
+            color: colour(given.color, DEFAULT_LIGHT.color, `${field}.light.color`, fail),
+            flicker: share(given.flicker, DEFAULT_LIGHT.flicker, `${field}.light.flicker`, fail),
+        };
+    }
     return {
         id: spec.id ?? fallbackId,
         sprites,
@@ -27285,7 +27412,24 @@ function resolveFigure(spec, field, fallbackId, defaultOffset, requireSprite, fa
         rotate: spec.rotate === true,
         offset,
         vars: { ...spec.vars },
+        light,
     };
+}
+/** A colour that is written into the SVG as it is, so it has to be nothing but a colour. */
+function colour(value, fallback, field, fail) {
+    if (value === undefined)
+        return fallback;
+    if (typeof value !== "string" || !COLOUR_PATTERN.test(value))
+        fail(`${field} must be a colour like "#0d1117" or "black" (got ${quote(value)})`);
+    return value;
+}
+/** A number from 0 to 1. */
+function share(value, fallback, field, fail) {
+    if (value === undefined)
+        return fallback;
+    if (typeof value !== "number" || !(value >= 0 && value <= 1))
+        fail(`${field} must be a number from 0 to 1 (got ${quote(value)})`);
+    return value;
 }
 function positive(value, fallback, field, fail) {
     if (value === undefined)
@@ -28992,8 +29136,10 @@ function truncate(value, most = 60) {
  * marketplace theme can do everything a built-in one can.
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.DIRECTIONS = void 0;
+exports.TIMES = exports.DIRECTIONS = void 0;
 exports.DIRECTIONS = ["right", "left", "up", "down"];
+/** The times of day a theme can be seen at. `day` changes nothing. */
+exports.TIMES = ["day", "dusk", "night"];
 //# sourceMappingURL=types.js.map
 
 /***/ }),
