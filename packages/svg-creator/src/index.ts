@@ -11,6 +11,7 @@
  * `keyTimes` list and one duration, which is what keeps a train in lockstep.
  */
 
+import { createHash } from "crypto";
 import { placeWalls, seededRandom, slowDown, splitRoutes, trainOffsets, type CellType, type PathStep, type TraversalGrid } from "@git-contrib-viz/grid";
 import {
   chooseFormation,
@@ -142,12 +143,15 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
     const mix = mixes[type];
     if (!mix) continue;
 
-    const cells = map.cells.flat().filter((cell) => cell.cellType === type);
+    // With floorUnderItems the floor runs under what is eaten too, so the whole way is one road.
+    const eaten = type === "pellet" || type === "bonus";
+    const under = (cell: { cellType: CellType }): boolean => type === "floor" && theme.terrain.floorUnderItems && (cell.cellType === "pellet" || cell.cellType === "bonus");
+    const cells = map.cells.flat().filter((cell) => cell.cellType === type || under(cell));
     const names = dealSprites(mix, cells.length);
 
     cells.forEach((cell, i) => {
       // A collectible disappears the moment the figure that eats it arrives.
-      const arrival = eatTime.get(`${cell.col},${cell.row}`);
+      const arrival = eaten ? eatTime.get(`${cell.col},${cell.row}`) : undefined;
       let eatAnim = "";
       if (arrival !== undefined) {
         const t0 = Math.min(Math.max(tiny, arrival / Math.max(1, n - 1)), 1 - 2 * tiny); // below t1, or a browser drops the fade
@@ -185,6 +189,35 @@ export function createSvg(grid: TraversalGrid, theme: Theme, options: SvgOptions
   // depend on the calendar.
   for (const mix of Object.values(mixes)) for (const variant of mix ?? []) sprite(variant.sprite);
 
+  // ── Darkness, and the lights that shine through it ──
+  // Two charts on one page must not share ids, and these differ from one calendar to the next.
+  const lightId = `light-${createHash("sha256").update(JSON.stringify([theme.id, theme.darkness, figures.map((figure) => figure.light), routes])).digest("hex").slice(0, 8)}`;
+  const lights = figures.flatMap((figure, i) => (figure.light ? [renderLight(figure.light, routes[i], context, `${lightId}-${i}`, i)] : []));
+  let lighting = "";
+  if (lights.length > 0) {
+    lighting += counted(`
+
+  <defs>${lights.map((light) => light.defs).join("")}
+    <clipPath id="${lightId}-chart"><rect width="${width}" height="${height}" rx="6"/></clipPath>
+  </defs>`);
+  }
+  if (theme.darkness) {
+    lighting += counted(`
+
+  <!-- Darkness (the lights shine through) -->
+  <mask id="${lightId}" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}">
+    <rect width="${width}" height="${height}" fill="#fff"/>${lights.map((light) => light.hole).join("")}
+  </mask>
+  <rect width="${width}" height="${height}" fill="${theme.darkness.color}" opacity="${theme.darkness.amount}" rx="6" mask="url(#${lightId})"/>`);
+  }
+  if (lights.length > 0) {
+    lighting += counted(`
+
+  <!-- Lights -->
+  <g clip-path="url(#${lightId}-chart)">${lights.map((light) => light.glow).join("")}
+  </g>`);
+  }
+
   const defs = counted(collectDefs(theme, used));
 
   const content = `  <title>${escapeText(title)}</title>
@@ -203,7 +236,7 @@ ${defs}
   ${followers.join("\n")}
 
   <!-- Leader -->
-  ${leader}
+  ${leader}${lighting}
 </svg>`;
 
   // Artwork may write its references as xlink:href, which only reads as XML when the prefix is declared.
@@ -263,6 +296,72 @@ interface FigureContext {
   boosted: boolean[];
   /** While boosted, a figure drawn with a key here is drawn with its value instead. */
   swap: Record<string, string>;
+}
+
+/** How bright a light is at its middle, as a share: what it clears out of the darkness, and how much of its colour it lays on. */
+const LIGHT_CLEARS = 0.95;
+const LIGHT_TINTS = 0.3;
+/** A figure with a light has a little glow round itself, this many cells out, so that it is seen. */
+const LIGHT_NEAR = 0.9;
+/** A light that flickers dims on about one step in seven. */
+const FLICKER_CHANCE = 0.15;
+
+/**
+ * Draws the light a figure carries, twice: `hole` is what it clears out of the darkness (black, inside the mask), and
+ * `glow` is its colour laid over what it falls on. Both go with the figure step by step, and the beam points the way
+ * the figure is going on that step, whichever way its drawing faces: a beam from the middle of the figure's cell, and
+ * a little glow round the figure.
+ */
+function renderLight(
+  light: NonNullable<ResolvedFigure["light"]>,
+  route: PathStep[],
+  context: FigureContext,
+  id: string,
+  seed: number
+): { defs: string; hole: string; glow: string } {
+  const { keyTimes, totalDuration, step, padding, cellSize } = context;
+  const round = (value: number): number => Math.round(value * 100) / 100;
+  const middle = cellSize / 2;
+  const reach = round(light.reach * step);
+  const near = round(LIGHT_NEAR * step);
+  const half = (light.spread / 2) * (Math.PI / 180);
+  const [x, up, down] = [round(middle + reach * Math.cos(half)), round(middle - reach * Math.sin(half)), round(middle + reach * Math.sin(half))];
+
+  // Brightest at the figure, fading to nothing at the end of its reach.
+  const gradient = (name: string, radius: number, colour: string, strength: number): string => `
+    <radialGradient id="${id}-${name}" gradientUnits="userSpaceOnUse" cx="${middle}" cy="${middle}" r="${radius}">
+      <stop offset="0" stop-color="${colour}" stop-opacity="${strength}"/>
+      <stop offset="0.6" stop-color="${colour}" stop-opacity="${round(strength * 0.7)}"/>
+      <stop offset="1" stop-color="${colour}" stop-opacity="0"/>
+    </radialGradient>`;
+  const defs =
+    gradient("hole-beam", reach, "#000", LIGHT_CLEARS) + gradient("hole-near", near, "#000", LIGHT_CLEARS) +
+    gradient("glow-beam", reach, light.color, LIGHT_TINTS) + gradient("glow-near", near, light.color, LIGHT_TINTS);
+
+  const timing = `keyTimes="${keyTimes}" dur="${totalDuration}s" repeatCount="indefinite" calcMode="discrete"`;
+  const random = seededRandom(100 + seed);
+  const flicker = light.flicker > 0
+    ? `<animate attributeName="opacity" values="${route.map(() => (random() < FLICKER_CHANCE ? round(1 - light.flicker * random()) : 1)).join(";")}" ${timing}/>`
+    : "";
+  const translate = route.map((at) => `${padding + at.col * step},${padding + at.row * step}`).join(";");
+  const rotate = route.map((at) => `${DIR_ANGLE[at.direction]},${middle},${middle}`).join(";");
+  // A beam so wide that the two ends of its arc meet is a glow all round.
+  const allRound = light.spread >= 360 || (light.spread > 180 && up === down);
+
+  const drawn = (kind: "hole" | "glow"): string => {
+    const beam = allRound
+      ? `<circle cx="${middle}" cy="${middle}" r="${reach}" fill="url(#${id}-${kind}-beam)"/>`
+      : `<path d="M${middle} ${middle}L${x} ${up}A${reach} ${reach} 0 ${light.spread > 180 ? 1 : 0} 1 ${x} ${down}Z" fill="url(#${id}-${kind}-beam)"/>`;
+    return `
+    <g>
+      <animateTransform attributeName="transform" type="translate" values="${translate}" ${timing}/>
+      <g>
+        <animateTransform attributeName="transform" type="rotate" values="${rotate}" ${timing}/>
+        <g>${flicker}${beam}<circle cx="${middle}" cy="${middle}" r="${near}" fill="url(#${id}-${kind}-near)"/></g>
+      </g>
+    </g>`;
+  };
+  return { defs, hole: drawn("hole"), glow: drawn("glow") };
 }
 
 /** Draws one figure and animates it along its route, one step per keyframe. */

@@ -13,6 +13,7 @@ gitviz-dsl/
 │  ├─ pacman/        - the default theme, every drawing written out
 │  ├─ dogs/          - four dogs share out a grassy yard, each collecting its own bones
 │  ├─ blue-dots/     - Pac-Man with one thing changed
+│  ├─ pacman-at-night/ - Pac-Man at night with a torch: the three settings for a road, the time of day and a light
 │  └─ zombie-town/   - new artwork in almost every slot, on placeholder tiles
 └─ README.md
 ```
@@ -95,7 +96,7 @@ those names. `ghost` only works on a figure that gives it a colour:
 Which day gets what: a day with contributions holds a pellet or a bonus. The
 routes are planned first; an empty day that no figure walks is a wall (large
 blocks of wall get a little floor), and the other empty days are floor. A pellet or bonus has no floor tile under it; the page background
-shows there.
+shows there. `floor_under_items=True` draws the floor there too, which makes the whole way one road with the items lying on it.
 
 ## The classes
 
@@ -110,6 +111,8 @@ shows there.
 | `formation` | What is drawn when nobody passes `--formation`: `"train"` for the leader and followers, `"single"` for the leader alone, `"split"` for all of them dropped on the chart, each eating its own share. |
 | `background` | `Background(dark="#0d1117", light="#ffffff")`, for GitHub's two modes. A colour is `#rgb`, `#rrggbb` or a word like `black`. |
 | `layout` | `Layout(cell_size=14, cell_gap=2, padding=20, step_duration=0.08)`. Sizes are in SVG units; `step_duration` is seconds per step. |
+| `floor_under_items` | `True` draws the floor under the pellets and the bonus too, so the whole way is one road. Pac-Man has `False`. |
+| `environment` | `Environment(time="night")`: when the chart is seen. See [Night and light](#night-and-light). |
 
 Every argument of `Background` and `Layout` is optional, and the values shown
 are the defaults.
@@ -171,6 +174,43 @@ zombie walking left that turns up keeps facing left. When the animation starts,
 and each time it starts again, a figure faces the way it faced at the end; one
 that never goes a way it does not keep shows its right drawing. `Current` is only for `up=` and
 `down=`; import it with the classes, `from gitviz_dsl import Current, Figure`.
+
+### Night and light
+
+`environment=Environment(time="night")` says when the chart is seen. `"day"`
+changes nothing. `"dusk"` and `"night"` lay darkness over the whole chart,
+figures and all, the way a top-down game does: one dark layer, with holes where
+the lights are.
+
+| Time | Colour of the dark | Darkness |
+| --- | --- | --- |
+| `"day"` | none | 0 |
+| `"dusk"` | `#2a1a3f`, a dim purple | 0.35 |
+| `"night"` | `#0a1a55`, a deep blue | 0.6 |
+
+`Environment(time="night", color="#000000", darkness=0.8)` keeps the time and
+changes its colour or its darkness: 0 changes nothing, and 1 hides everything
+that no light falls on.
+
+A figure carries a light with `light=Light(...)`:
+
+```python
+leader=Figure("survivor", rotate=True, light=Light(reach=3.5, spread=50, color="#ffd966", flicker=0.3)),
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `reach` | How far the beam shines, in cells. 3 when left out. |
+| `spread` | How wide the beam is, in degrees. 45 when left out; 360 is a glow all round, like a lantern. |
+| `color` | The colour of the light. A warm white, `#ffe9a8`, when left out. |
+| `flicker` | 0, the default, is a steady light. 0.3 dims it by up to 30% on steps picked at random, the same ones every time the chart is drawn. |
+
+The beam starts at the middle of the figure and points where the figure is
+going on each step, whether or not the figure has `rotate=True`, and also when
+`up=Current` keeps a drawing that faces another way. There is a little glow
+round the figure itself so that it is seen. A light shows what it falls on
+through the dark and tints it with its colour. By day it only tints. Followers
+can carry lights too.
 
 `Sprite` also takes `series`, and `Figure` takes `vars`. Both fill
 `{{placeholders}}` in typed-in `svg` markup, not in a file. A value may hold

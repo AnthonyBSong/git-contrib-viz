@@ -51,8 +51,9 @@ bonus. The routes are planned first, and an empty day that no figure walks is a
 wall, except that large blocks of wall get a little floor. The other empty days
 are floor. So the number of walls depends on the calendar and the formation; a
 year with 180 empty days has roughly 90 walls. A pellet or bonus has no floor tile under it:
-the page background shows around it and after it is eaten. Tell anyone who asks
-for a floor, and offer `background` if they want one colour everywhere.
+the page background shows around it and after it is eaten. For anyone who asks
+for a floor or a road under the items, set `floor_under_items=True`, which draws
+the floor there too.
 
 Pac-Man's own settings, for when a request is relative to them ("twice as many
 cherries"): the cherry's `rate` is 0.025 and it has no effect, there are four
@@ -66,7 +67,7 @@ f-strings, arithmetic, any import other than `from gitviz_dsl import ...`.
 Write every value out in place, even when that repeats a line.
 
 Everything is imported from `gitviz_dsl`: `Background`, `Bonus`, `Current`,
-`Effect`, `Figure`, `Layout`, `Pick`, `Sprite`, `Theme`.
+`Effect`, `Environment`, `Figure`, `Layout`, `Light`, `Pick`, `Sprite`, `Theme`.
 
 ```python
 from gitviz_dsl import Bonus, Effect, Figure, Pick, Sprite, Theme
@@ -138,6 +139,8 @@ followers because the author wanted three; any number works.
 | `formation` | What is drawn when nobody passes `--formation`: `"train"` for the leader and followers, `"single"` for the leader alone, `"split"` for all of them dropped on the chart, each eating its own share. For a theme with no followers at all, use `followers=[]`. |
 | `background` | `Background(dark="#0d1117", light="#ffffff")`. A colour is `#rgb`, `#rrggbb` or a word like `black`. |
 | `layout` | `Layout(cell_size=14, cell_gap=2, padding=20, step_duration=0.08)`. `step_duration` is seconds per step. |
+| `floor_under_items` | `True` draws the floor under the pellets and the bonus too: a road with the items lying on it. |
+| `environment` | `Environment(time="night")`. `"day"` changes nothing; `"dusk"` and `"night"` lay darkness over the whole chart. `color=` and `darkness=` (0 to 1) change the time's own. |
 
 Every argument of `Background` and `Layout` is optional and the values shown are
 the defaults, so `Layout(cell_size=20)` changes only the cell size.
@@ -187,6 +190,14 @@ walking left that turns up stays facing left); `Current` is only for `up=` and
 `down=`, and is imported with the classes. A left profile can be its own file,
 `Sprite("survivor-left", file="sprites/survivor-left.svg")`, instead of a
 mirror.
+
+`light=Light(reach=3, spread=45, color="#ffe9a8", flicker=0)` gives a figure a
+light to carry: a beam `reach` cells long and `spread` degrees wide, pointing
+where the figure is going, with a little glow round the figure. It shines
+through the dark of `Environment(time="night")`. `spread=360` is a lantern, and
+`flicker=0.3` dims the light by up to 30% on steps picked at random. For "a
+torch at night" write `environment=Environment(time="night")` on the theme and
+`light=Light(flicker=0.3)` on the leader.
 
 The route moves one cell per step, and a figure faces the way it moves. It walks
 back over eaten cells to reach the next contribution, and turns around at dead
@@ -306,6 +317,8 @@ What to check:
 - `gitviz-dsl/README.md`: the language.
 - `gitviz-dsl/examples/zombie-town/` and `blue-dots/`: complete themes that
   start from Pac-Man.
+- `gitviz-dsl/examples/pacman-at-night/`: night, a torch and a road under the
+  dots, in three settings.
 - `themes/example-shapes/theme.py`: a theme that replaces every slot, with
   typed-in drawings.
 - `gitviz/lib/pacman/theme.py`: Pac-Man itself, including `series` and `vars`

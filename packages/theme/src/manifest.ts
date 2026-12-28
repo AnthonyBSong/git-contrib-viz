@@ -7,7 +7,7 @@
  * rather than emitting a subtly wrong drawing.
  */
 
-import { DIRECTIONS } from "./types";
+import { DIRECTIONS, TIMES, type TimeOfDay } from "./types";
 import type {
   ColorScheme,
   Direction,
@@ -37,6 +37,15 @@ export const DEFAULT_BACKGROUND: Record<ColorScheme, string> = {
 };
 
 const DEFAULT_FOLLOWER_SPACING = 4;
+
+/** A torch: a narrow warm beam, steady. */
+const DEFAULT_LIGHT = { reach: 3, spread: 45, color: "#ffe9a8", flicker: 0 };
+/** What each time of day lays over the chart: by day nothing, at dusk a dim purple, at night a deep blue that leaves the chart readable. */
+const TIME_OF_DAY: Record<TimeOfDay, { color: string; darkness: number }> = {
+  day: { color: "#000000", darkness: 0 },
+  dusk: { color: "#2a1a3f", darkness: 0.35 },
+  night: { color: "#0a1a55", darkness: 0.6 },
+};
 
 /** A theme's id is written into every id of its artwork, so it is kept short. */
 const LONGEST_ID = 64;
@@ -237,10 +246,24 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     }
   }
 
+  const underItems = manifest.terrain?.floorUnderItems === undefined ? false : manifest.terrain.floorUnderItems;
+  if (typeof underItems !== "boolean") fail(`terrain.floorUnderItems must be true or false (got ${quote(underItems)})`);
   const terrain = {
     wall: manifest.terrain?.wall === undefined ? undefined : resolveMix(manifest.terrain.wall, "terrain.wall"),
     floor: manifest.terrain?.floor === undefined ? undefined : resolveMix(manifest.terrain.floor, "terrain.floor"),
+    floorUnderItems: underItems,
   };
+
+  let darkness: Theme["darkness"];
+  if (manifest.environment !== undefined) {
+    const given = manifest.environment;
+    if (!given || typeof given !== "object" || Array.isArray(given)) fail(`"environment" must be like { "time": "night" }`);
+    const time = given.time === undefined ? "day" : given.time;
+    if (!TIMES.includes(time)) fail(`environment.time must be one of ${TIMES.map((name) => `"${name}"`).join(", ")} (got ${quote(time)})`);
+    const amount = share(given.darkness, TIME_OF_DAY[time].darkness, "environment.darkness", fail);
+    const color = colour(given.color, TIME_OF_DAY[time].color, "environment.color", fail); // checked by day too
+    if (amount > 0) darkness = { color, amount };
+  }
 
   if (!manifest.figures?.leader) fail(`"figures.leader" is required`);
   const spacing = positive(
@@ -325,6 +348,7 @@ export function resolveTheme(manifest: ThemeManifest, options: ResolveThemeOptio
     leader,
     followers,
     defaultFormation,
+    darkness,
   };
 }
 
@@ -422,6 +446,20 @@ function resolveFigure(
     if (problem) fail(`${field}.vars.${truncate(key)} ${problem}`);
   }
 
+  let light: ResolvedFigure["light"];
+  if (spec.light !== undefined) {
+    const given = spec.light;
+    if (!given || typeof given !== "object" || Array.isArray(given)) fail(`${field}.light must be like { "reach": 3, "spread": 45 }`);
+    const spread = given.spread === undefined ? DEFAULT_LIGHT.spread : given.spread;
+    if (typeof spread !== "number" || !(spread > 0 && spread <= 360)) fail(`${field}.light.spread is in degrees: a number above 0, 360 at most (got ${quote(spread)})`);
+    light = {
+      reach: positive(given.reach, DEFAULT_LIGHT.reach, `${field}.light.reach`, fail),
+      spread,
+      color: colour(given.color, DEFAULT_LIGHT.color, `${field}.light.color`, fail),
+      flicker: share(given.flicker, DEFAULT_LIGHT.flicker, `${field}.light.flicker`, fail),
+    };
+  }
+
   return {
     id: spec.id ?? fallbackId,
     sprites,
@@ -429,7 +467,22 @@ function resolveFigure(
     rotate: spec.rotate === true,
     offset,
     vars: { ...spec.vars },
+    light,
   };
+}
+
+/** A colour that is written into the SVG as it is, so it has to be nothing but a colour. */
+function colour(value: string | undefined, fallback: string, field: string, fail: (message: string) => never): string {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" || !COLOUR_PATTERN.test(value)) fail(`${field} must be a colour like "#0d1117" or "black" (got ${quote(value)})`);
+  return value;
+}
+
+/** A number from 0 to 1. */
+function share(value: number | undefined, fallback: number, field: string, fail: (message: string) => never): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !(value >= 0 && value <= 1)) fail(`${field} must be a number from 0 to 1 (got ${quote(value)})`);
+  return value;
 }
 
 function positive(

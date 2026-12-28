@@ -25,6 +25,7 @@ def lower(theme, base, folder_name):
     terrain = without_none({
         "wall": keep_or(theme.walls, base_terrain.get("wall"), lower_mix),
         "floor": keep_or(theme.floor, base_terrain.get("floor"), lower_mix),
+        "floorUnderItems": keep_or(theme.floor_under_items, base_terrain.get("floorUnderItems"), as_is) or None,
     })
     collectibles = without_none({
         "pellet": keep_or(theme.pellet, base_collectibles.get("pellet"), lower_mix),
@@ -56,6 +57,7 @@ def lower(theme, base, folder_name):
         "collectibles": collectibles,
         "figures": figures,
         "defaultFormation": keep_or(theme.formation, base.get("defaultFormation"), as_is),
+        "environment": keep_or(theme.environment, base.get("environment"), lower_environment),
     })
 
 
@@ -146,11 +148,23 @@ def lower_figure(figure):
         lowered["rotate"] = True
     if figure.vars:
         lowered["vars"] = figure.vars
+    if figure.light is not None:
+        light = figure.light
+        lowered["light"] = {"reach": light.reach, "spread": light.spread, "color": light.color, "flicker": light.flicker}
     return lowered
 
 
 def lower_background(background):
     return {"dark": background.dark, "light": background.light}
+
+
+def lower_environment(environment):
+    """A colour or a darkness that was not given is the time's own, which the renderer knows."""
+    return without_none({
+        "time": environment.time,
+        "color": environment.color,
+        "darkness": environment.darkness,
+    })
 
 
 def lower_layout(layout):

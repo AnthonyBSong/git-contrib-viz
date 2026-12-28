@@ -524,6 +524,133 @@ test("a figure can keep the drawing it shows when it turns up or down", () => {
   assert.throws(() => theme.loadTheme(writeTheme(noLeft, { "art/hero.svg": HERO_SVG })), /has no sprite for direction "left"/);
 });
 
+test("with floorUnderItems the floor is drawn under every pellet and bonus, and without it only on the empty days walked", () => {
+  const grid = buildGrid(fixture(), { bonusRate: 0.025 });
+  const tile = { inline: `<rect width="14" height="14" fill="#777777"/>` };
+  const manifest = { ...MINIMAL, sprites: { ...MINIMAL.sprites, tile }, terrain: { floor: "tile" } };
+  const counts = summarizeGrid(grid);
+  const items = counts.pellet + counts.bonus;
+  const tiles = (terrain) => {
+    const svg = createSvg(grid, theme.loadTheme(writeTheme({ ...manifest, terrain }, { "art/hero.svg": HERO_SVG })), {});
+    assert.ok(svg.lastIndexOf('fill="#777777"') < svg.indexOf("<!-- Collectibles"), "every floor tile is drawn before what lies on it");
+    // Only what is eaten fades out: a floor tile under it stays.
+    assert.strictEqual([...svg.matchAll(/<animate attributeName="opacity" values="1;1;0;0"/g)].length, items);
+    return [...svg.matchAll(/fill="#777777"/g)].length;
+  };
+  const bare = tiles({ floor: "tile" });
+  assert.ok(items > 0 && bare > 0);
+  assert.strictEqual(tiles({ floor: "tile", floorUnderItems: false }), bare);
+  assert.strictEqual(tiles({ floor: "tile", floorUnderItems: true }), bare + items);
+  for (const wrong of ["yes", null, 1]) {
+    assert.throws(() => theme.loadTheme(writeTheme({ ...manifest, terrain: { floor: "tile", floorUnderItems: wrong } }, { "art/hero.svg": HERO_SVG })), /terrain\.floorUnderItems must be true or false/);
+  }
+});
+
+test("an environment lays darkness over the chart, by its time of day, and by day lays none", () => {
+  const grid = buildGrid(fixture());
+  const draw = (environment) => createSvg(grid, theme.loadTheme(writeTheme({ ...MINIMAL, environment }, { "art/hero.svg": HERO_SVG })), {});
+  const plain = createSvg(grid, theme.loadTheme(writeTheme(MINIMAL, { "art/hero.svg": HERO_SVG })), {});
+  assert.ok(!plain.includes("<mask") && !plain.includes("Darkness"));
+  // The same drawing, but for the ids of its sprites, which are made from all the theme says.
+  for (const day of [{}, { time: "day" }, { time: "night", darkness: 0 }]) assert.strictEqual(unhashed(draw(day)), unhashed(plain));
+
+  // The darkness is the last thing drawn, over the figures, and as large as the chart.
+  const night = draw({ time: "night" });
+  const dark = night.match(/<rect width="(\d+)" height="(\d+)" fill="(#[0-9a-f]+)" opacity="([\d.]+)" rx="6" mask="url\(#(light-[0-9a-f]{8})\)"\/>\s*<\/svg>$/);
+  assert.ok(dark, "no darkness at the end of the drawing");
+  assert.deepStrictEqual(dark.slice(1, 5), [...night.match(/viewBox="0 0 (\d+) (\d+)"/).slice(1), "#0a1a55", "0.6"]);
+  // The mask is as large as the chart and white all over, which shows the darkness everywhere no light is.
+  assert.ok(night.includes(`<mask id="${dark[5]}" maskUnits="userSpaceOnUse" x="0" y="0" width="${dark[1]}" height="${dark[2]}">\n    <rect width="${dark[1]}" height="${dark[2]}" fill="#fff"/>\n  </mask>`));
+  assert.ok(night.indexOf("<!-- Leader") < night.indexOf("<!-- Darkness"));
+  // Dusk is lighter than night, and a colour or a darkness of the theme's own replaces the time's.
+  assert.match(draw({ time: "dusk" }), /fill="#2a1a3f" opacity="0.35" rx="6" mask=/);
+  assert.match(draw({ time: "night", color: "#000000", darkness: 0.9 }), /fill="#000000" opacity="0.9" rx="6" mask=/);
+
+  for (const [environment, message] of [
+    ["night", /"environment" must be like/],
+    [{ time: "noon" }, /environment\.time must be one of "day", "dusk", "night" \(got "noon"\)/],
+    [{ time: "night", darkness: 2 }, /environment\.darkness must be a number from 0 to 1/],
+    [{ time: "night", color: '#000" onload="x' }, /environment\.color must be a colour/],
+    [{ time: "day", color: "url(#x)" }, /environment\.color must be a colour/],
+    [{ time: null }, /environment\.time must be one of/],
+  ]) assert.throws(() => draw(environment), message);
+});
+
+test("a light goes with its figure, turns the way it faces, shines through the darkness, and flickers only when asked to", () => {
+  const grid = buildGrid(fixture());
+  const draw = (light, environment, formation = "single") => createSvg(grid, theme.loadTheme(writeTheme(
+    { ...MINIMAL, environment, figures: { leader: { sprite: "hero", rotate: true, light }, followers: [{ sprite: "hero" }] } },
+    { "art/hero.svg": HERO_SVG })), { formation });
+  const values = (svg, type) => [...svg.matchAll(new RegExp(`type="${type}"\\s+values="([^"]+)"`, "g"))].map((m) => m[1]);
+
+  const night = draw({ reach: 3, spread: 40 }, { time: "night" });
+  // The figure, the hole its light makes in the darkness, and the light's own colour: all three move and turn as one.
+  const [moves, turns] = [values(night, "translate"), values(night, "rotate")];
+  assert.strictEqual(moves.length, 3);
+  assert.strictEqual(new Set(moves).size, 1);
+  assert.strictEqual(turns.length, 3);
+  assert.strictEqual(new Set(turns).size, 1);
+  // The beam points the way of each step: drawn pointing right, and turned a quarter for each of down, left and up.
+  const angle = { right: 0, down: 90, left: 180, up: 270 };
+  assert.strictEqual(turns[0], grid.path.map((step) => `${angle[step.direction]},7,7`).join(";"));
+  // The hole is inside the mask, and black: a mask hides what it paints black. It starts at the middle of the cell
+  // and opens 20 degrees to each side, 3 cells of 16 long: 7 + 48 cos 20 = 52.11, and 7 -+ 48 sin 20 = -9.42 and 23.42.
+  const mask = night.slice(night.indexOf("<mask"), night.indexOf("</mask>"));
+  assert.match(mask, /<path d="M7 7L52\.11 -9\.42A48 48 0 0 1 52\.11 23\.42Z" fill="url\(#light-[0-9a-f]{8}-0-hole-beam\)"\/>/);
+  // Round the figure there is a small glow, in the hole and in the light's colour.
+  assert.strictEqual([...night.matchAll(/<circle cx="7" cy="7" r="14\.4" fill="url\(#light-[0-9a-f]{8}-0-(hole|glow)-near\)"\/>/g)].length, 2);
+
+  // A figure that keeps its drawing going up and down still lights the way it goes.
+  const keeping = createSvg(grid, theme.loadTheme(writeTheme(
+    { ...MINIMAL, environment: { time: "night" }, figures: { leader: { sprite: "hero", rotate: true, keep: ["up", "down"], light: {} } } },
+    { "art/hero.svg": HERO_SVG })), { formation: "single" });
+  const [figureTurns, lightTurns] = [values(keeping, "rotate")[0], values(keeping, "rotate")[1]];
+  assert.strictEqual(lightTurns, turns[0]);
+  assert.notStrictEqual(figureTurns, lightTurns);
+  assert.match(night, /id="light-[0-9a-f]{8}-0-hole-beam"[^>]*r="48">\s*<stop offset="0" stop-color="#000"/);
+  assert.match(night, /id="light-[0-9a-f]{8}-0-glow-beam"[^>]*r="48">\s*<stop offset="0" stop-color="#ffe9a8"/);
+  // A steady light has no animation of its own.
+  assert.ok(!/<animate attributeName="opacity" values="[^"]*" keyTimes="[^"]*" dur="[^"]*" repeatCount="indefinite" calcMode="discrete"\/><path/.test(night));
+
+  // A flickering light dims on some steps, never by more than asked, and the same way each time it is drawn.
+  const flickering = draw({ flicker: 0.4 }, { time: "night" });
+  const levels = flickering.match(/<g><animate attributeName="opacity" values="([^"]+)"/)[1].split(";").map(Number);
+  assert.strictEqual(levels.length, grid.path.length);
+  assert.ok(levels.some((level) => level < 1) && levels.filter((level) => level === 1).length > levels.length / 2);
+  assert.ok(levels.every((level) => level >= 0.6 && level <= 1));
+  assert.strictEqual(draw({ flicker: 0.4 }, { time: "night" }), flickering);
+
+  // A spread of 360, or so near it that the ends of the arc meet, is a glow all round. A beam over half a turn takes
+  // the long way round. By day a light still tints what it falls on, with no darkness to shine through.
+  for (const spread of [360, 359.99]) {
+    assert.match(draw({ spread }, { time: "night" }), /<circle cx="7" cy="7" r="48" fill="url\(#light-[0-9a-f]{8}-0-hole-beam\)"\/>/);
+  }
+  assert.match(draw({ spread: 270 }, { time: "night" }), /A48 48 0 1 1 /);
+  // Two themes with one id and different lights have ids of their own, so two charts on a page do not share a light.
+  const maskId = (svg) => svg.match(/<mask id="(light-[0-9a-f]{8})"/)[1];
+  assert.notStrictEqual(maskId(draw({ color: "#ff0000" }, { time: "night" })), maskId(draw({ color: "#00ff00" }, { time: "night" })));
+  // The light's colour is kept inside the chart's rounded corners.
+  assert.match(night, /<clipPath id="(light-[0-9a-f]{8}-chart)"><rect width="\d+" height="\d+" rx="6"\/><\/clipPath>[^]*<!-- Lights -->\s*<g clip-path="url\(#\1\)">/);
+  const day = draw({}, undefined);
+  assert.ok(day.includes("<!-- Lights") && !day.includes("<mask"));
+  // A follower may carry one too, and each figure's light has ids of its own.
+  const pair = theme.loadTheme(writeTheme(
+    { ...MINIMAL, environment: { time: "night" }, figures: { leader: { sprite: "hero", light: {} }, followers: [{ sprite: "hero", light: { color: "#ff0000" } }] } },
+    { "art/hero.svg": HERO_SVG }));
+  const two = createSvg(trainGrid(pair), pair, { formation: "train" });
+  assert.match(two, /id="light-[0-9a-f]{8}-1-glow-beam"[^>]*>\s*<stop offset="0" stop-color="#ff0000"/);
+  assert.strictEqual([...two.matchAll(/<radialGradient id="([^"]+)"/g)].length, new Set([...two.matchAll(/<radialGradient id="([^"]+)"/g)].map((m) => m[1])).size);
+
+  for (const [light, message] of [
+    ["torch", /figures\.leader\.light must be like/],
+    [{ reach: 0 }, /figures\.leader\.light\.reach must be a positive number/],
+    [{ spread: 400 }, /figures\.leader\.light\.spread is in degrees: a number above 0, 360 at most/],
+    [{ spread: 0 }, /figures\.leader\.light\.spread is in degrees: a number above 0, 360 at most/],
+    [{ color: "url(#x)" }, /figures\.leader\.light\.color must be a colour/],
+    [{ flicker: 1.5 }, /figures\.leader\.light\.flicker must be a number from 0 to 1/],
+  ]) assert.throws(() => draw(light, { time: "night" }), message);
+});
+
 test("rotating figures do not cross-fade, and non-rotating ones do not rotate", () => {
   const grid = buildGrid(fixture(), { bonusRate: 0.025 });
   assert.match(createSvg(grid, pacman(), { formation: "single" }), /type="rotate"/);

@@ -68,8 +68,9 @@ This page describes the `theme.json` that comes out.
 
   "terrain": {
     "wall": "hedge",              // inactive day no figure walks
-    "floor": "ground"             // any other inactive day
-  },                              // both optional — omit to draw nothing
+    "floor": "ground",            // any other inactive day
+    "floorUnderItems": false      // true draws the floor under the pellets and the bonus too
+  },                              // all optional — omit wall or floor to draw nothing
 
   "collectibles": {
     "pellet": "snack",            // required: what sits on every active day
@@ -88,7 +89,9 @@ This page describes the `theme.json` that comes out.
     "followerSpacing": 4          // steps between figures in a train (default 4)
   },
 
-  "defaultFormation": "single"    // "single", "train" or "split"
+  "defaultFormation": "single",   // "single", "train" or "split"
+
+  "environment": { "time": "night" }  // optional — see "Night and light"
 }
 ```
 
@@ -242,7 +245,8 @@ eats its own share, and `offset` is not used.
   "sprite": "corgi_right",        // shorthand: the same sprite for all directions
   "rotate": false,                // rotate the artwork to face the heading
   "offset": 8,                    // steps behind the leader (followers only)
-  "vars": { "color": "#FF0000" }  // fills {{placeholders}} in this figure's sprites
+  "vars": { "color": "#FF0000" }, // fills {{placeholders}} in this figure's sprites
+  "light": { "reach": 3 }         // a light it carries — see "Night and light"
 }
 ```
 
@@ -276,6 +280,42 @@ On a route too short for the train, the followers are spaced evenly round it
 instead. Where the route has no way round them, one that would still stand on
 or pass another figure is left out. That happens mostly on a small chart or a
 year with few contributions, or with followers close together.
+
+## Night and light
+
+`environment` says when the chart is seen. Its `time` is `"day"` (the default,
+which changes nothing), `"dusk"` or `"night"`. The last two lay one dark
+rectangle over the whole chart, figures included, which is how top-down games
+do night: one layer of darkness, with holes where the lights are.
+
+```jsonc
+"environment": {
+  "time": "night",                // "day", "dusk" or "night"
+  "color": "#0a1a55",             // the colour of the dark (night's own is this deep blue; dusk's is #2a1a3f)
+  "darkness": 0.6                 // 0 changes nothing, 1 hides all that no light falls on (night 0.6, dusk 0.35)
+}
+```
+
+A figure with a `light` carries it along its route:
+
+```jsonc
+"light": {
+  "reach": 3,                     // how far the beam shines, in cells (default 3)
+  "spread": 45,                   // how wide it is, in degrees (default 45); 360 is a glow all round
+  "color": "#ffe9a8",             // the colour of the light (default a warm white)
+  "flicker": 0                    // 0 is steady; 0.3 dims it by up to 30% on steps picked at random
+}
+```
+
+The beam starts at the middle of the figure's cell and points the way the figure
+is going on that step, with or without `rotate`, and also when the figure
+`keep`s a drawing that faces another way. A small glow round the figure keeps
+the figure itself in view. Each light is drawn twice. Inside a `<mask>` on the dark
+rectangle it is black, fading out toward the end of its reach, which is the
+hole in the darkness; and over the chart it is drawn in its own colour, faintly,
+which is the tint. Both carry the figure's own step-by-step animation. The
+flicker is seeded, so a calendar always draws the same chart. By day a light
+only tints.
 
 ## Placeholders
 

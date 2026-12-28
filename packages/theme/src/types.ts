@@ -103,6 +103,40 @@ export interface FigureSpec {
   offset?: number;
   /** Values substituted into `{{name}}` placeholders in this figure's sprites. */
   vars?: Record<string, string>;
+  /** A light the figure carries, like a torch. */
+  light?: LightSpec;
+}
+
+/**
+ * A light a figure carries: a beam from the middle of the figure toward where it is going on each step, whichever
+ * way its drawing faces, with a little glow round the figure itself. It shows what it falls on through the darkness of the theme's `environment`, and tints it.
+ */
+export interface LightSpec {
+  /** How far the beam shines, in cells. Defaults to 3. */
+  reach?: number;
+  /** How wide the beam is, in degrees. 360 is a glow all round. Defaults to 45. */
+  spread?: number;
+  /** The colour of the light. Defaults to a warm white. */
+  color?: string;
+  /** 0, the default, is a steady light; 0.3 dims it by up to 30% on steps picked at random. */
+  flicker?: number;
+}
+
+/** The times of day a theme can be seen at. `day` changes nothing. */
+export const TIMES = ["day", "dusk", "night"] as const;
+export type TimeOfDay = (typeof TIMES)[number];
+
+/**
+ * When and where the chart is seen. A time of day other than `day` lays darkness over the whole chart, figures
+ * included, and the lights figures carry shine through it.
+ */
+export interface EnvironmentSpec {
+  /** `day` (the default), `dusk` or `night`. Each comes with a colour and a darkness. */
+  time?: TimeOfDay;
+  /** The colour of the dark, in place of the one the time comes with. */
+  color?: string;
+  /** How dark it is, in place of the time's own: 0 changes nothing and 1 hides everything no light falls on. */
+  darkness?: number;
 }
 
 /** Grid geometry and animation timing. All values are in SVG user units. */
@@ -170,6 +204,8 @@ export interface TerrainSpec {
   wall?: SpriteMix;
   /** Any other empty day. Omit to draw nothing. */
   floor?: SpriteMix;
+  /** Draw the floor under the pellets and the bonus too, so the whole way is one road. Defaults to false. */
+  floorUnderItems?: boolean;
 }
 
 /** A complete skin. This is the shape of a `theme.json`. */
@@ -199,6 +235,8 @@ export interface ThemeManifest {
   };
   /** Formation used when the caller does not pick one. */
   defaultFormation?: Formation;
+  /** The time of day the chart is seen at. Omit for day. */
+  environment?: EnvironmentSpec;
 }
 
 // ─── Resolved forms ──────────────────────────────────────────────────────────
@@ -239,6 +277,7 @@ export interface ResolvedFigure {
   /** Steps behind the leader. 0 for the leader itself. */
   offset: number;
   vars: Record<string, string>;
+  light?: Required<LightSpec>;
 }
 
 /** A theme with every reference resolved. What `createSvg` consumes. */
@@ -254,7 +293,7 @@ export interface Theme {
   background: Record<ColorScheme, string>;
   sprites: Record<string, ResolvedSprite>;
   /** Every mix is a plain list here, even when the manifest named one sprite. */
-  terrain: { wall?: SpriteVariant[]; floor?: SpriteVariant[] };
+  terrain: { wall?: SpriteVariant[]; floor?: SpriteVariant[]; floorUnderItems: boolean };
   collectibles: {
     pellet: SpriteVariant[];
     bonus?: { sprite: SpriteVariant[]; rate: number; effect?: BonusEffect };
@@ -262,4 +301,6 @@ export interface Theme {
   leader: ResolvedFigure;
   followers: ResolvedFigure[];
   defaultFormation: Formation;
+  /** The darkness over the chart: its colour, and how dark from 0 to 1. Not set by day. */
+  darkness?: { color: string; amount: number };
 }

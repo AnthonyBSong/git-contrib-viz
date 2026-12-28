@@ -1,6 +1,6 @@
 """Uses every node class and every kind of value a script may hold."""
 
-from gitviz_dsl import Background, Bonus, Effect, Figure, Layout, Pick, Sprite, Theme
+from gitviz_dsl import Background, Bonus, Effect, Environment, Figure, Layout, Light, Pick, Sprite, Theme
 
 theme = Theme(
     name="Every Node",
@@ -17,7 +17,7 @@ theme = Theme(
     floor=None,
     pellet="a",
     bonus=Bonus("b", rate=0.1, effect=Effect(steps=10, swap={"a": "b"})),
-    leader=Figure("a", rotate=True),
+    leader=Figure("a", rotate=True, light=Light(reach=2.5, spread=90, color="#ffffff", flicker=0.25)),
     followers=[
         Figure(right="a", left="c", up="b", down="d", vars={"color": "#fff"}),
         Figure("b", rotate=False),
@@ -26,4 +26,6 @@ theme = Theme(
     formation="single",
     background=Background(dark="#000000", light="#ffffff"),
     layout=Layout(cell_size=16, cell_gap=1, padding=10, step_duration=0.1),
+    floor_under_items=True,
+    environment=Environment(time="dusk", color="#101010", darkness=0.5),
 )

@@ -127,7 +127,7 @@ class Figure(Node):
     """
 
     def __init__(self, sprite=None, right=None, left=None, up=None, down=None,
-                 rotate=False, vars=None):
+                 rotate=False, vars=None, light=None):
         self.sprite = sprite
         self.right = right
         self.left = left
@@ -135,6 +135,21 @@ class Figure(Node):
         self.down = down
         self.rotate = rotate  # True spins the drawing to face where it is going
         self.vars = vars  # advanced: {"placeholder": "value"} for its sprites
+        self.light = light  # a Light the figure carries, or None
+
+
+class Light(Node):
+    """A light a figure carries: a beam toward where it is going on each step, and a little glow round the figure.
+
+    It shows what it falls on through the dark of Environment(time="night"), and
+    tints it. Light() is a torch: a narrow, steady, warm beam.
+    """
+
+    def __init__(self, reach=3, spread=45, color="#ffe9a8", flicker=0):
+        self.reach = reach  # how far the beam shines, in cells
+        self.spread = spread  # how wide the beam is, in degrees; 360 is a glow all round
+        self.color = color
+        self.flicker = flicker  # 0 is steady; 0.3 dims it by up to 30% on steps picked at random
 
 
 # ============================================================================
@@ -147,6 +162,20 @@ class Background(Node):
     def __init__(self, dark="#0d1117", light="#ffffff"):
         self.dark = dark
         self.light = light
+
+
+class Environment(Node):
+    """When the chart is seen: by day, at dusk or at night.
+
+    Dusk and night lay darkness over the whole chart, figures and all, and the
+    lights that figures carry shine through it. Each time has its own colour and
+    darkness; give color or darkness to change one.
+    """
+
+    def __init__(self, time="day", color=None, darkness=None):
+        self.time = time  # "day", "dusk" or "night"
+        self.color = color  # the colour of the dark; None keeps the time's own
+        self.darkness = darkness  # 0 changes nothing, 1 hides all that no light falls on; None keeps the time's own
 
 
 class Layout(Node):
@@ -169,7 +198,8 @@ class Theme(Node):
     def __init__(self, name=None, description=None, author=None, homepage=None,
                  sprites=(), walls=PACMAN, floor=PACMAN, pellet=PACMAN, bonus=PACMAN,
                  leader=PACMAN, followers=PACMAN, follower_spacing=PACMAN,
-                 formation=PACMAN, background=PACMAN, layout=PACMAN):
+                 formation=PACMAN, background=PACMAN, layout=PACMAN,
+                 floor_under_items=PACMAN, environment=PACMAN):
         self.name = name  # the title; defaults to the theme folder's name
         self.description = description
         self.author = author
@@ -185,3 +215,5 @@ class Theme(Node):
         self.formation = formation  # "single", "train" or "split"
         self.background = background  # a Background
         self.layout = layout  # a Layout
+        self.floor_under_items = floor_under_items  # True draws the floor under the pellets and the bonus too: a road
+        self.environment = environment  # an Environment: the time of day

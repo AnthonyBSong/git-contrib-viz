@@ -40,6 +40,12 @@ Theme @5:9
     Figure @20:12
       sprite: "a"
       rotate: true
+      light:
+        Light @20:43
+          reach: 2.5
+          spread: 90
+          color: "#ffffff"
+          flicker: 0.25
   followers:
     Figure @22:9
       right: "a"
@@ -60,3 +66,9 @@ Theme @5:9
       cell_gap: 1
       padding: 10
       step_duration: 0.1
+  floor_under_items: true
+  environment:
+    Environment @30:17
+      time: "dusk"
+      color: "#101010"
+      darkness: 0.5

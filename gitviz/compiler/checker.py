@@ -21,12 +21,13 @@ import string
 import unicodedata
 from pathlib import Path
 
-from gitviz_dsl.nodes import PACMAN, Background, Bonus, Current, Effect, Figure, Layout, Pick, Sprite
+from gitviz_dsl.nodes import PACMAN, Background, Bonus, Current, Effect, Environment, Figure, Layout, Light, Pick, Sprite
 
 from .errors import CompilerError
 from .lowering import figure_names, mix_names
 
 DIRECTIONS = ("right", "left", "up", "down")
+TIMES = ("day", "dusk", "night")  # of day, for Environment; the renderer knows the same three
 
 # A theme's id is its folder's name. The renderer accepts the same shape.
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -154,6 +155,8 @@ class Checker:
 
         self.check_cells("walls", may_be_none=True)
         self.check_cells("floor", may_be_none=True)
+        if theme.floor_under_items is not PACMAN and not isinstance(theme.floor_under_items, bool):
+            self.error(theme, "floor_under_items", f"floor_under_items must be True or False (got {show(theme.floor_under_items)})")
         self.check_cells("pellet", may_be_none=False)
         self.check_bonus(theme.bonus)
 
@@ -488,6 +491,21 @@ class Checker:
                     self.error(figure, "vars", f"{what} vars {show(name)}: the renderer fills in {{{{{name}}}}} itself, so a var cannot be called that")
                 elif not is_plain(value):
                     self.error(figure, "vars", f"{what} vars {show(name)}: a value {PLAIN_VALUE_HELP} (got {show(value)})")
+        if figure.light is not None:
+            self.check_light(figure, what, figure.light)
+
+    def check_light(self, figure, what, light):
+        if not isinstance(light, Light):
+            self.error(figure, "light", f"{what} light must be Light(...)")
+            return
+        if not (is_number(light.reach) and 0 < light.reach <= LARGEST_NUMBER):
+            self.error(light, "reach", f"{what} light reach is in cells: a number above 0, at most {LARGEST_NUMBER} (got {show(light.reach)})")
+        if not (is_number(light.spread) and 0 < light.spread <= 360):
+            self.error(light, "spread", f"{what} light spread is in degrees: a number above 0, at most 360 (got {show(light.spread)})")
+        if not is_colour(light.color):
+            self.error(light, "color", f'{what} light color must be a colour like "#ffe9a8" or "yellow" (got {show(light.color)})')
+        if not is_share(light.flicker):
+            self.error(light, "flicker", f"{what} light flicker must be a number from 0 to 1 (got {show(light.flicker)})")
 
     # ------------------------------------------------------------------------
     # Page
@@ -503,6 +521,18 @@ class Checker:
                     value = getattr(background, setting)
                     if not is_colour(value):
                         self.error(background, setting, f'background {setting} must be a colour like "#0d1117" or "black" (got {show(value)})')
+
+        environment = self.theme.environment
+        if environment is not PACMAN:
+            if not isinstance(environment, Environment):
+                self.error(self.theme, "environment", 'environment must be Environment(...), like Environment(time="night")')
+            else:
+                if environment.time not in TIMES:
+                    self.error(environment, "time", f'environment time must be "day", "dusk" or "night" (got {show(environment.time)})')
+                if environment.color is not None and not is_colour(environment.color):
+                    self.error(environment, "color", f'environment color must be a colour like "#0a1a55" or "navy" (got {show(environment.color)})')
+                if environment.darkness is not None and not is_share(environment.darkness):
+                    self.error(environment, "darkness", f"environment darkness must be a number from 0 to 1 (got {show(environment.darkness)})")
 
         layout = self.theme.layout
         if layout is not PACMAN:
@@ -635,6 +665,10 @@ def is_plain(value):
 
 def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def is_share(value):
+    return is_number(value) and 0 <= value <= 1
 
 
 def is_whole(value):
