@@ -19,6 +19,18 @@ built-in `dogs` theme: draw them with `--theme gitviz-dsl/examples/dogs`, or cop
 that folder to `themes/dogs` in your profile repository and set the Action's
 `theme: dogs` (a folder anywhere else needs its path, like `theme: ./dogs`).
 
+![At night, a survivor with a torch and four zombies on the same contribution calendar](docs/images/apocalypse.gif)
+
+The same year once more, as an [apocalypse](apocalypse-theme/theme.py): at night, a
+survivor with a torch gathers hot dogs along the road through a dead town, four zombies
+close behind. Draw it with `--theme ./apocalypse-theme`. The night and the torch are
+two settings in the theme script: `environment=Environment(time="night")` on the
+theme and `light=Light(...)` on the survivor.
+
+And the SVG itself, as the Action writes it:
+
+![The apocalypse theme as an animated SVG](docs/images/apocalypse.svg)
+
 ## How it works
 
 1. A GitHub Action fetches your contribution calendar via the GraphQL API.
@@ -185,7 +197,9 @@ theme = Theme(
 ./gitvizc themes/zombie-town/theme.py     # writes themes/zombie-town/theme.json
 ```
 
-[gitviz-dsl/README.md](gitviz-dsl/README.md) describes the language. If you work
+[gitviz-dsl/README.md](gitviz-dsl/README.md) describes the language, with its
+settings for a road under the items, the time of day and the lights figures
+carry. If you work
 with a coding agent, `.claude/skills/gitviz-theme/` teaches it to write the script.
 The rest of this section is the `theme.json` format the script compiles to, which
 you can also write by hand.

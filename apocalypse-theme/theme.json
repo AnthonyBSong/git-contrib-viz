@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "id": "apocalypse-theme",
+  "name": "Apocalypse",
+  "description": "At night, a survivor with a torch gathers hot dogs along the road through a dead town, four zombies close behind.",
+  "background": {
+    "dark": "#605342",
+    "light": "#605342"
+  },
+  "sprites": {
+    "road": {
+      "file": "sprites/road.svg"
+    },
+    "house": {
+      "file": "sprites/house.svg",
+      "scale": 1.1
+    },
+    "house2": {
+      "file": "sprites/house2.svg",
+      "scale": 1.1
+    },
+    "house3": {
+      "file": "sprites/house3.svg",
+      "scale": 1.1
+    },
+    "grass2": {
+      "file": "sprites/grass2.svg"
+    },
+    "grass3": {
+      "file": "sprites/grass3.svg"
+    },
+    "grass4": {
+      "file": "sprites/grass4.svg"
+    },
+    "hotdog": {
+      "file": "sprites/hotdog.svg"
+    },
+    "lifepack": {
+      "file": "sprites/lifepack.svg",
+      "scale": 1.1
+    },
+    "survivor": {
+      "file": "sprites/survivor.svg",
+      "scale": 2.5
+    },
+    "zombie": {
+      "file": "sprites/zombie.svg",
+      "scale": 1.25
+    }
+  },
+  "terrain": {
+    "wall": [
+      {
+        "sprite": "house",
+        "weight": 4
+      },
+      {
+        "sprite": "house2",
+        "weight": 4
+      },
+      {
+        "sprite": "house3",
+        "weight": 4
+      },
+      {
+        "sprite": "grass3",
+        "weight": 1
+      },
+      {
+        "sprite": "grass4",
+        "weight": 1
+      },
+      {
+        "sprite": "grass2",
+        "weight": 1
+      }
+    ],
+    "floor": "road",
+    "floorUnderItems": true
+  },
+  "collectibles": {
+    "pellet": "hotdog",
+    "bonus": {
+      "sprite": "lifepack",
+      "rate": 0.025
+    }
+  },
+  "figures": {
+    "leader": {
+      "sprite": "survivor",
+      "rotate": true,
+      "light": {
+        "reach": 3.5,
+        "spread": 34,
+        "color": "#ffd966",
+        "flicker": 0.3
+      }
+    },
+    "followers": [
+      {
+        "sprite": "zombie",
+        "rotate": true
+      },
+      {
+        "sprite": "zombie",
+        "rotate": true
+      },
+      {
+        "sprite": "zombie",
+        "rotate": true
+      },
+      {
+        "sprite": "zombie",
+        "rotate": true
+      }
+    ],
+    "followerSpacing": 4
+  },
+  "defaultFormation": "train",
+  "environment": {
+    "time": "night"
+  }
+}
